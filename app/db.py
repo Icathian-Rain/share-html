@@ -20,9 +20,23 @@ def init_db(db_path: Path) -> None:
                 filename TEXT NOT NULL,
                 original_filename TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
+                pickcode TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
+            """
+        )
+        columns = {
+            row["name"]
+            for row in db.execute("PRAGMA table_info(shares)").fetchall()
+        }
+        if "pickcode" not in columns:
+            db.execute("ALTER TABLE shares ADD COLUMN pickcode TEXT NOT NULL DEFAULT ''")
+        db.execute(
+            """
+            UPDATE shares
+            SET pickcode = 'pickcode'
+            WHERE pickcode = ''
             """
         )
 
@@ -41,14 +55,15 @@ def create_share(
     filename: str,
     original_filename: str,
     password_hash: str,
+    pickcode: str,
 ) -> None:
     with connect(db_path) as db:
         db.execute(
             """
-            INSERT INTO shares (slug, filename, original_filename, password_hash)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO shares (slug, filename, original_filename, password_hash, pickcode)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (slug, filename, original_filename, password_hash),
+            (slug, filename, original_filename, password_hash, pickcode),
         )
 
 
@@ -62,15 +77,15 @@ def get_share_by_id(db_path: Path, share_id: int) -> sqlite3.Row | None:
         return db.execute("SELECT * FROM shares WHERE id = ?", (share_id,)).fetchone()
 
 
-def update_share_password(db_path: Path, share_id: int, password_hash: str) -> None:
+def update_share_password(db_path: Path, share_id: int, password_hash: str, pickcode: str) -> None:
     with connect(db_path) as db:
         db.execute(
             """
             UPDATE shares
-            SET password_hash = ?, updated_at = CURRENT_TIMESTAMP
+            SET password_hash = ?, pickcode = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
-            (password_hash, share_id),
+            (password_hash, pickcode, share_id),
         )
 
 

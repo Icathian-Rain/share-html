@@ -135,6 +135,48 @@ def test_public_share_requires_correct_password(tmp_path, monkeypatch):
     assert "<h1>Private page</h1>" in correct.text
 
 
+def test_admin_shows_baidu_style_share_text_and_embedded_password_link(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    login(client)
+    client.post(
+        "/admin/shares",
+        files={"file": ("demo.html", b"<h1>Demo share</h1>", "text/html")},
+        data={"password": "pickcode"},
+    )
+    share = get_only_share(tmp_path)
+
+    admin = client.get("/admin")
+
+    assert admin.status_code == 200
+    assert "分享链接：" in admin.text
+    assert f"http://testserver/s/{share['slug']}" in admin.text
+    assert "提取码：pickcode" in admin.text
+    assert f"http://testserver/s/{share['slug']}?pwd=pickcode" in admin.text
+    assert "复制分享文案" in admin.text
+    assert "复制带密码链接" in admin.text
+
+
+def test_embedded_password_link_opens_share_on_get(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    login(client)
+    client.post(
+        "/admin/shares",
+        files={"file": ("demo.html", b"<h1>Embedded password</h1>", "text/html")},
+        data={"password": "openme"},
+    )
+    share = get_only_share(tmp_path)
+
+    wrong = client.get(f"/s/{share['slug']}?pwd=wrong")
+    assert wrong.status_code == 401
+    assert "Incorrect password" in wrong.text
+    assert "Embedded password" not in wrong.text
+
+    correct = client.get(f"/s/{share['slug']}?pwd=openme")
+    assert correct.status_code == 200
+    assert correct.headers["content-type"].startswith("text/html")
+    assert "<h1>Embedded password</h1>" in correct.text
+
+
 def test_password_update_and_delete_share(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
     login(client)

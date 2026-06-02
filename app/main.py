@@ -127,6 +127,7 @@ def create_app() -> FastAPI:
             filename=stored_filename,
             original_filename=original_filename,
             password_hash=hash_password(password.strip()),
+            pickcode=password.strip(),
         )
         return RedirectResponse("/admin?message=Share+uploaded", status_code=status.HTTP_303_SEE_OTHER)
 
@@ -142,7 +143,7 @@ def create_app() -> FastAPI:
         if db.get_share_by_id(settings.db_path, share_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
-        db.update_share_password(settings.db_path, share_id, hash_password(password.strip()))
+        db.update_share_password(settings.db_path, share_id, hash_password(password.strip()), password.strip())
         return RedirectResponse("/admin?message=Password+updated", status_code=status.HTTP_303_SEE_OTHER)
 
     @app.post("/admin/shares/{share_id}/delete")
@@ -153,10 +154,12 @@ def create_app() -> FastAPI:
         return RedirectResponse("/admin?message=Share+deleted", status_code=status.HTTP_303_SEE_OTHER)
 
     @app.get("/s/{slug}", response_class=HTMLResponse)
-    def share_gate(request: Request, slug: str, error: str | None = None) -> HTMLResponse:
+    def share_gate(request: Request, slug: str, error: str | None = None, pwd: str | None = None) -> Response:
         share = db.get_share_by_slug(settings.db_path, slug)
         if share is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        if pwd is not None:
+            return render_share_if_password_matches(request, share, pwd)
         return templates.TemplateResponse(request, "share_gate.html", {"share": share, "error": error})
 
     @app.post("/s/{slug}", response_class=HTMLResponse)
@@ -164,6 +167,9 @@ def create_app() -> FastAPI:
         share = db.get_share_by_slug(settings.db_path, slug)
         if share is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+        return render_share_if_password_matches(request, share, password)
+
+    def render_share_if_password_matches(request: Request, share, password: str) -> Response:
         if not verify_password(password.strip(), share["password_hash"]):
             return templates.TemplateResponse(
                 request,

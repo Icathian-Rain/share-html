@@ -9,7 +9,8 @@ Self-hosted FastAPI app for uploading password-gated HTML pages.
 - Store uploaded HTML on disk and share metadata in SQLite.
 - Hash visitor passwords with PBKDF2 before storing them.
 - List, open, update passwords for, and delete shares.
-- Public `/s/{slug}` password gate before rendering the uploaded HTML.
+- Admin share list includes Baidu-netdisk-style copy text plus a `?pwd=` embedded-password link.
+- Public `/s/{slug}` password gate before rendering the uploaded HTML, with optional `/s/{slug}?pwd=<code>` access.
 
 ## Local Development
 
@@ -88,6 +89,12 @@ share.example.com {
 Then run Caddy on the host or in a separate reverse-proxy setup that can reach
 `127.0.0.1:18080`.
 
+## Deployment Collaboration
+
+Use [DEPLOY_STATUS.md](DEPLOY_STATUS.md) as the shared deployment handoff template.
+See [docs/AGENT_COLLABORATION.md](docs/AGENT_COLLABORATION.md) for the short workflow
+between a local coding agent and a server deployment agent coordinating through GitHub.
+
 ## Configuration
 
 Environment variables:
@@ -108,13 +115,13 @@ Environment variables:
 Sync dependencies first:
 
 ```bash
-uv sync
+uv sync --dev
 ```
 
 Run the test suite with:
 
 ```bash
-uv run pytest
+uv run pytest -q
 ```
 
 The tests cover health checks, basic auth behavior, hashed admin login, HTML-only upload
