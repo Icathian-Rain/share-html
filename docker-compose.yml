@@ -1,0 +1,14 @@
+services:
+  html-share-vault:
+    build: .
+    ports:
+      - "127.0.0.1:18080:8000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      HTML_SHARE_ADMIN_USER: ${HTML_SHARE_ADMIN_USER:-admin}
+      HTML_SHARE_ADMIN_PASSWORD: ${HTML_SHARE_ADMIN_PASSWORD:-change-me}
+      HTML_SHARE_ADMIN_PASSWORD_HASH: ${HTML_SHARE_ADMIN_PASSWORD_HASH:-}
+      HTML_SHARE_SESSION_SECRET: ${HTML_SHARE_SESSION_SECRET:-change-this-session-secret}
+      HTML_SHARE_DATA_DIR: /app/data
+    restart: unless-stopped

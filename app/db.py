@@ -1,0 +1,88 @@
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+
+def connect(db_path: Path) -> sqlite3.Connection:
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(db_path)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def init_db(db_path: Path) -> None:
+    with connect(db_path) as db:
+        db.execute(
+            """
+            CREATE TABLE IF NOT EXISTS shares (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT NOT NULL UNIQUE,
+                filename TEXT NOT NULL,
+                original_filename TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            """
+        )
+
+
+def list_shares(db_path: Path) -> list[sqlite3.Row]:
+    with connect(db_path) as db:
+        return db.execute(
+            "SELECT * FROM shares ORDER BY created_at DESC, id DESC"
+        ).fetchall()
+
+
+def create_share(
+    db_path: Path,
+    *,
+    slug: str,
+    filename: str,
+    original_filename: str,
+    password_hash: str,
+) -> None:
+    with connect(db_path) as db:
+        db.execute(
+            """
+            INSERT INTO shares (slug, filename, original_filename, password_hash)
+            VALUES (?, ?, ?, ?)
+            """,
+            (slug, filename, original_filename, password_hash),
+        )
+
+
+def get_share_by_slug(db_path: Path, slug: str) -> sqlite3.Row | None:
+    with connect(db_path) as db:
+        return db.execute("SELECT * FROM shares WHERE slug = ?", (slug,)).fetchone()
+
+
+def get_share_by_id(db_path: Path, share_id: int) -> sqlite3.Row | None:
+    with connect(db_path) as db:
+        return db.execute("SELECT * FROM shares WHERE id = ?", (share_id,)).fetchone()
+
+
+def update_share_password(db_path: Path, share_id: int, password_hash: str) -> None:
+    with connect(db_path) as db:
+        db.execute(
+            """
+            UPDATE shares
+            SET password_hash = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (password_hash, share_id),
+        )
+
+
+def delete_share(db_path: Path, share_id: int) -> sqlite3.Row | None:
+    share = get_share_by_id(db_path, share_id)
+    if share is None:
+        return None
+
+    with connect(db_path) as db:
+        db.execute("DELETE FROM shares WHERE id = ?", (share_id,))
+    return share
+
+
+def row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    return dict(row)

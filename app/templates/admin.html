@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{% block title %}Admin - HTML Share Vault{% endblock %}
+
+{% block nav %}
+  <form method="post" action="/logout" class="inline-form">
+    <button type="submit" class="secondary">Log out</button>
+  </form>
+{% endblock %}
+
+{% block content %}
+  <h1>Your shares</h1>
+  {% if message %}<div class="message">{{ message }}</div>{% endif %}
+  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+
+  <section class="panel">
+    <h2>Upload HTML</h2>
+    <form method="post" action="/admin/shares" enctype="multipart/form-data">
+      <div class="row">
+        <div class="field">
+          <label for="file">HTML file</label>
+          <input id="file" name="file" type="file" accept=".html,text/html" required>
+        </div>
+        <div class="field">
+          <label for="password">Visitor password</label>
+          <input id="password" name="password" type="password" required>
+        </div>
+        <button type="submit">Upload</button>
+      </div>
+    </form>
+  </section>
+
+  {% if shares %}
+    {% for share in shares %}
+      <article class="panel share">
+        <div class="share-header">
+          <div>
+            <h2>{{ share.original_filename }}</h2>
+            <span class="muted">Created {{ share.created_at }}</span>
+          </div>
+          <a class="button" href="/s/{{ share.slug }}" target="_blank" rel="noreferrer">Open share</a>
+        </div>
+        <div class="row">
+          <span class="url" id="share-url-{{ share.id }}">{{ request.url_for("share_gate", slug=share.slug) }}</span>
+          <button type="button" class="secondary" data-copy-target="share-url-{{ share.id }}">Copy URL</button>
+        </div>
+        <form method="post" action="/admin/shares/{{ share.id }}/password">
+          <div class="row">
+            <div class="field">
+              <label for="password-{{ share.id }}">New visitor password</label>
+              <input id="password-{{ share.id }}" name="password" type="password" required>
+            </div>
+            <button type="submit" class="secondary">Update password</button>
+          </div>
+        </form>
+        <form method="post" action="/admin/shares/{{ share.id }}/delete" class="inline-form">
+          <button type="submit" class="danger">Delete</button>
+        </form>
+      </article>
+    {% endfor %}
+  {% else %}
+    <section class="panel">
+      <p class="muted">No shares yet.</p>
+    </section>
+  {% endif %}
+  <script>
+    document.querySelectorAll("[data-copy-target]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const target = document.getElementById(button.dataset.copyTarget);
+        if (!target) return;
+        await navigator.clipboard.writeText(target.textContent.trim());
+        button.textContent = "Copied";
+        window.setTimeout(() => { button.textContent = "Copy URL"; }, 1200);
+      });
+    });
+  </script>
+{% endblock %}

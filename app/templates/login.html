@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+
+{% block title %}Log in - HTML Share Vault{% endblock %}
+
+{% block content %}
+  <section class="panel" style="max-width: 420px;">
+    <h1>Owner login</h1>
+    <p class="muted">Sign in to upload and manage shared HTML files.</p>
+    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+    <form method="post" action="/login">
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" autocomplete="username" value="{{ admin_username }}" required>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required>
+      </div>
+      <button type="submit">Log in</button>
+    </form>
+  </section>
+{% endblock %}
