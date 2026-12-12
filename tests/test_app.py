@@ -4,7 +4,7 @@ import sqlite3
 from fastapi.testclient import TestClient
 
 
-def make_client(tmp_path, monkeypatch, *, admin_password_hash=None):
+def make_client(tmp_path, monkeypatch, *, admin_password_hash=None, api_token=None):
     monkeypatch.setenv("HTML_SHARE_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("HTML_SHARE_DB", str(tmp_path / "test.db"))
     monkeypatch.setenv("HTML_SHARE_UPLOAD_DIR", str(tmp_path / "uploads"))
@@ -14,6 +14,10 @@ def make_client(tmp_path, monkeypatch, *, admin_password_hash=None):
         monkeypatch.setenv("HTML_SHARE_ADMIN_PASSWORD_HASH", admin_password_hash)
     else:
         monkeypatch.delenv("HTML_SHARE_ADMIN_PASSWORD_HASH", raising=False)
+    if api_token is not None:
+        monkeypatch.setenv("HTML_SHARE_API_TOKEN", api_token)
+    else:
+        monkeypatch.delenv("HTML_SHARE_API_TOKEN", raising=False)
     monkeypatch.setenv("HTML_SHARE_SESSION_SECRET", "test-session-secret")
 
     from app.main import create_app
@@ -53,7 +57,7 @@ def test_admin_requires_login_and_accepts_valid_credentials(tmp_path, monkeypatc
 
     failed = client.post("/login", data={"username": "owner", "password": "wrong"})
     assert failed.status_code == 401
-    assert "Invalid username or password" in failed.text
+    assert "用户名或密码错误" in failed.text
 
     successful = login(client)
     assert successful.status_code == 303
@@ -91,7 +95,7 @@ def test_upload_accepts_html_only_and_stores_hashed_password(tmp_path, monkeypat
         data={"password": "visitor"},
     )
     assert rejected.status_code == 400
-    assert "Only .html files are accepted" in rejected.text
+    assert "仅支持上传 .html 文件" in rejected.text
 
     uploaded = client.post(
         "/admin/shares",
@@ -121,12 +125,12 @@ def test_public_share_requires_correct_password(tmp_path, monkeypatch):
 
     gate = client.get(f"/s/{share['slug']}")
     assert gate.status_code == 200
-    assert "Enter password" in gate.text
+    assert "输入访问密码" in gate.text
     assert "Private page" not in gate.text
 
     wrong = client.post(f"/s/{share['slug']}", data={"password": "wrong"})
     assert wrong.status_code == 401
-    assert "Incorrect password" in wrong.text
+    assert "访问密码错误" in wrong.text
     assert "Private page" not in wrong.text
 
     correct = client.post(f"/s/{share['slug']}", data={"password": "visitor"})
@@ -168,7 +172,7 @@ def test_embedded_password_link_opens_share_on_get(tmp_path, monkeypatch):
 
     wrong = client.get(f"/s/{share['slug']}?pwd=wrong")
     assert wrong.status_code == 401
-    assert "Incorrect password" in wrong.text
+    assert "访问密码错误" in wrong.text
     assert "Embedded password" not in wrong.text
 
     correct = client.get(f"/s/{share['slug']}?pwd=openme")
@@ -200,3 +204,190 @@ def test_password_update_and_delete_share(tmp_path, monkeypatch):
     assert deleted.status_code == 303
     assert client.get(f"/s/{share['slug']}").status_code == 404
     assert not os.path.exists(tmp_path / "uploads" / share["filename"])
+
+
+def test_session_cookie_is_signed_and_not_raw_secret(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+
+    successful = login(client)
+    cookie_header = successful.headers["set-cookie"]
+    assert "html_share_session=" in cookie_header
+    assert "test-session-secret" not in cookie_header
+    assert "HttpOnly" in cookie_header
+
+    tampered_client = make_client(tmp_path, monkeypatch)
+    tampered_client.cookies.set("html_share_session", "test-session-secret")
+    tampered = tampered_client.get("/admin", follow_redirects=False)
+    assert tampered.status_code == 303
+    assert tampered.headers["location"] == "/login"
+
+
+def test_upload_rejects_empty_and_oversized_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("HTML_SHARE_MAX_UPLOAD_MB", "1")
+    client = make_client(tmp_path, monkeypatch)
+    login(client)
+
+    empty = client.post(
+        "/admin/shares",
+        files={"file": ("empty.html", b"", "text/html")},
+        data={"password": "abc"},
+    )
+    assert empty.status_code == 400
+    assert "不能为空" in empty.text
+
+    oversized = client.post(
+        "/admin/shares",
+        files={"file": ("big.html", b"a" * (1024 * 1024 + 10), "text/html")},
+        data={"password": "abc"},
+    )
+    assert oversized.status_code == 413
+    assert "超过上限" in oversized.text
+    assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_non_utf8_html_renders_without_error_and_sets_no_store(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    login(client)
+    gbk_html = "<meta charset='gbk'><h1>你好世界</h1>".encode("gbk")
+
+    client.post(
+        "/admin/shares",
+        files={"file": ("gbk.html", gbk_html, "text/html")},
+        data={"password": "gbk"},
+    )
+    share = get_only_share(tmp_path)
+
+    response = client.get(f"/s/{share['slug']}?pwd=gbk")
+    assert response.status_code == 200
+    assert response.content == gbk_html
+    assert response.headers.get("cache-control") == "no-store"
+
+
+def test_admin_share_urls_respect_forwarded_headers(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    login(client)
+    client.post(
+        "/admin/shares",
+        files={"file": ("proxy.html", b"<p>ok</p>", "text/html")},
+        data={"password": "p123"},
+    )
+    share = get_only_share(tmp_path)
+
+    admin = client.get(
+        "/admin",
+        headers={
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "share.example.com",
+        },
+    )
+    assert admin.status_code == 200
+    assert f"https://share.example.com/s/{share['slug']}" in admin.text
+    assert f"https://share.example.com/s/{share['slug']}?pwd=p123" in admin.text
+
+
+def test_api_requires_bearer_token_or_session(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch, api_token="my-secret-token")
+
+    unauth = client.get("/api/shares")
+    assert unauth.status_code == 401
+    assert unauth.json() == {"detail": "Unauthorized"}
+
+    wrong = client.get("/api/shares", headers={"Authorization": "Bearer wrong-token"})
+    assert wrong.status_code == 401
+
+    ok = client.get("/api/shares", headers={"Authorization": "Bearer my-secret-token"})
+    assert ok.status_code == 200
+    assert ok.json() == {"items": [], "total": 0}
+
+
+def test_api_crud_lifecycle_with_bearer_token(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch, api_token="api-token-123")
+    headers = {"Authorization": "Bearer api-token-123"}
+
+    # Upload with explicit password
+    created_resp = client.post(
+        "/api/shares",
+        headers=headers,
+        files={"file": ("report.html", b"<h1>API Report</h1>", "text/html")},
+        data={"password": "code123"},
+    )
+    assert created_resp.status_code == 201
+    created = created_resp.json()
+    assert created["original_filename"] == "report.html"
+    assert created["pickcode"] == "code123"
+    assert created["file_size_bytes"] == len(b"<h1>API Report</h1>")
+    assert created["share_url"] == f"http://testserver/s/{created['slug']}"
+    assert created["password_url"] == f"http://testserver/s/{created['slug']}?pwd=code123"
+    assert "提取码：code123" in created["share_text"]
+
+    # Upload without password -> auto-generated 6-char pickcode
+    auto_resp = client.post(
+        "/api/shares",
+        headers=headers,
+        files={"file": ("auto.html", b"<p>Auto</p>", "text/html")},
+    )
+    assert auto_resp.status_code == 201
+    auto_share = auto_resp.json()
+    assert len(auto_share["pickcode"]) == 6
+    opened = client.get(f"/s/{auto_share['slug']}?pwd={auto_share['pickcode']}")
+    assert opened.status_code == 200
+    assert "<p>Auto</p>" in opened.text
+
+    # List & Get
+    listed = client.get("/api/shares", headers=headers)
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 2
+    assert len(listed.json()["items"]) == 2
+
+    fetched = client.get(f"/api/shares/{created['id']}", headers=headers)
+    assert fetched.status_code == 200
+    assert fetched.json()["slug"] == created["slug"]
+    assert client.get("/api/shares/99999", headers=headers).status_code == 404
+
+    # Update password
+    bad_patch = client.patch(
+        f"/api/shares/{created['id']}/password",
+        headers=headers,
+        json={"password": "   "},
+    )
+    assert bad_patch.status_code == 400
+
+    patched = client.patch(
+        f"/api/shares/{created['id']}/password",
+        headers=headers,
+        json={"password": "newpass"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["pickcode"] == "newpass"
+    assert client.get(f"/s/{created['slug']}?pwd=code123").status_code == 401
+    assert client.get(f"/s/{created['slug']}?pwd=newpass").status_code == 200
+
+    # Delete
+    deleted = client.delete(f"/api/shares/{created['id']}", headers=headers)
+    assert deleted.status_code == 200
+    assert deleted.json() == {"deleted": True, "id": created["id"], "slug": created["slug"]}
+    assert client.delete(f"/api/shares/{created['id']}", headers=headers).status_code == 404
+    assert client.get(f"/s/{created['slug']}").status_code == 404
+
+
+def test_api_upload_validation_and_session_fallback(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    login(client)
+
+    bad_ext = client.post(
+        "/api/shares",
+        files={"file": ("bad.txt", b"hello", "text/plain")},
+    )
+    assert bad_ext.status_code == 400
+    assert ".html" in bad_ext.json()["detail"]
+
+    empty = client.post(
+        "/api/shares",
+        files={"file": ("empty.html", b"", "text/html")},
+    )
+    assert empty.status_code == 400
+    assert "不能为空" in empty.json()["detail"]
+
+    ok = client.get("/api/shares")
+    assert ok.status_code == 200
+    assert ok.json() == {"items": [], "total": 0}
