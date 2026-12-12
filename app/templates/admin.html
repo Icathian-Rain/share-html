@@ -1,84 +1,278 @@
 {% extends "base.html" %}
 
-{% block title %}Admin - HTML Share Vault{% endblock %}
+{% block title %}管理后台 - HTML 加密分享库{% endblock %}
 
 {% block nav %}
   <form method="post" action="/logout" class="inline-form">
-    <button type="submit" class="secondary">Log out</button>
+    <button type="submit" class="secondary">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+        <polyline points="16 17 21 12 16 7"></polyline>
+        <line x1="21" y1="12" x2="9" y2="12"></line>
+      </svg>
+      <span>退出登录</span>
+    </button>
   </form>
 {% endblock %}
 
 {% block content %}
-  <h1>Your shares</h1>
-  {% if message %}<div class="message">{{ message }}</div>{% endif %}
-  {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <div class="page-head">
+    <div>
+      <h1>我的分享</h1>
+      <p class="muted" style="margin-bottom: 0;">上传 HTML 页面并生成带访问密码的加密分享链接。</p>
+    </div>
+    <span class="pill">
+      <span class="pill-dot"></span>
+      <span>共 {{ shares | length }} 个分享</span>
+    </span>
+  </div>
+
+  {% if message %}
+    <div class="alert message" role="status">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;">
+        <polyline points="20 6 9 17 4 12"></polyline>
+      </svg>
+      <span>{{ message }}</span>
+    </div>
+  {% endif %}
+  {% if error %}
+    <div class="alert error" role="alert">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;">
+        <circle cx="12" cy="12" r="10"></circle>
+        <line x1="12" y1="8" x2="12" y2="12"></line>
+        <line x1="12" y1="16" x2="12.01" y2="16"></line>
+      </svg>
+      <span>{{ error }}</span>
+    </div>
+  {% endif %}
 
   <section class="panel">
-    <h2>Upload HTML</h2>
+    <h2 style="margin-bottom: 14px;">上传 HTML 页面</h2>
     <form method="post" action="/admin/shares" enctype="multipart/form-data">
-      <div class="row">
-        <div class="field">
-          <label for="file">HTML file</label>
+      <div class="field">
+        <label for="file">HTML 文件</label>
+        <div class="dropzone" id="dropzone">
           <input id="file" name="file" type="file" accept=".html,text/html" required>
+          <div class="dropzone-icon" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+          </div>
+          <div class="dropzone-title">点击选择或拖拽 .html 文件到这里</div>
+          <div class="dropzone-hint">仅支持 .html 文件，单文件最大 {{ max_upload_mb | default(20) }} MB</div>
+          <div class="dropzone-file" id="selected-file"></div>
         </div>
-        <div class="field">
-          <label for="password">Visitor password</label>
-          <input id="password" name="password" type="password" required>
+      </div>
+      <div class="row">
+        <div class="field" style="margin-bottom: 0;">
+          <div class="label-row">
+            <label for="password">访客提取码</label>
+            <button type="button" class="link-btn" id="gen-password">随机生成</button>
+          </div>
+          <div class="password-wrap">
+            <input id="password" name="password" type="password" placeholder="设置访客访问密码" required>
+            <button type="button" class="icon-toggle" data-toggle-password="password" aria-label="显示密码" title="显示密码">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                <circle cx="12" cy="12" r="3"></circle>
+              </svg>
+            </button>
+          </div>
         </div>
-        <button type="submit">Upload</button>
+        <button type="submit">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          <span>上传分享</span>
+        </button>
       </div>
     </form>
   </section>
 
   {% if shares %}
-    {% for share in shares %}
-      <article class="panel share">
-        <div class="share-header">
-          <div>
-            <h2>{{ share.original_filename }}</h2>
-            <span class="muted">Created {{ share.created_at }}</span>
-          </div>
-          <a class="button" href="/s/{{ share.slug }}" target="_blank" rel="noreferrer">Open share</a>
-        </div>
-        {% set share_url = request.url_for("share_gate", slug=share.slug) %}
-        {% set password_url = share_url.include_query_params(pwd=share.pickcode) %}
-        <div class="share-copy">
-          <div class="share-text url" id="share-text-{{ share.id }}">分享链接：{{ share_url }}
-提取码：{{ share.pickcode }}</div>
-          <div class="url" id="password-url-{{ share.id }}">{{ password_url }}</div>
-          <div class="row">
-            <button type="button" class="secondary" data-copy-target="share-text-{{ share.id }}" data-copy-label="复制分享文案">复制分享文案</button>
-            <button type="button" class="secondary" data-copy-target="password-url-{{ share.id }}" data-copy-label="复制带密码链接">复制带密码链接</button>
-          </div>
-        </div>
-        <form method="post" action="/admin/shares/{{ share.id }}/password">
-          <div class="row">
-            <div class="field">
-              <label for="password-{{ share.id }}">New visitor password</label>
-              <input id="password-{{ share.id }}" name="password" type="password" required>
+    <div class="share-list">
+      {% for share in shares %}
+        <article class="panel share">
+          <div class="share-header">
+            <div class="share-title-group">
+              <span class="file-badge" aria-hidden="true">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <polyline points="10 13 8 15 10 17"></polyline>
+                  <polyline points="14 13 16 15 14 17"></polyline>
+                </svg>
+              </span>
+              <div style="min-width: 0;">
+                <h2 style="overflow-wrap: anywhere;">{{ share.original_filename }}</h2>
+                <div class="share-meta">
+                  <span>创建于 {{ share.created_at }}</span>
+                  <span>&middot;</span>
+                  <span>{{ share.file_size }}</span>
+                  <span>&middot;</span>
+                  <span>标识：<code>{{ share.slug }}</code></span>
+                </div>
+              </div>
             </div>
-            <button type="submit" class="secondary">Update password</button>
+            <div class="share-actions">
+              <a class="button" href="/s/{{ share.slug }}" target="_blank" rel="noreferrer">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <line x1="10" y1="14" x2="21" y2="3"></line>
+                </svg>
+                <span>打开分享</span>
+              </a>
+              <form method="post" action="/admin/shares/{{ share.id }}/delete" class="inline-form" data-confirm-delete="{{ share.original_filename }}">
+                <button type="submit" class="danger">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                    <path d="M10 11v6"></path>
+                    <path d="M14 11v6"></path>
+                    <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+                  </svg>
+                  <span>删除</span>
+                </button>
+              </form>
+            </div>
           </div>
-        </form>
-        <form method="post" action="/admin/shares/{{ share.id }}/delete" class="inline-form">
-          <button type="submit" class="danger">Delete</button>
-        </form>
-      </article>
-    {% endfor %}
+
+          <div class="share-copy">
+            <div class="url-box">
+              <div class="url-label">分享文案</div>
+              <div class="share-text url" id="share-text-{{ share.id }}">分享链接：{{ share.share_url }}
+提取码：{{ share.pickcode }}</div>
+            </div>
+            <div class="url-box">
+              <div class="url-label">带密码直达链接</div>
+              <div class="url" id="password-url-{{ share.id }}">{{ share.password_url }}</div>
+            </div>
+            <div class="row" style="align-items: center;">
+              <button type="button" class="secondary" data-copy-target="share-text-{{ share.id }}" data-copy-label="复制分享文案">复制分享文案</button>
+              <button type="button" class="secondary" data-copy-target="password-url-{{ share.id }}" data-copy-label="复制带密码链接">复制带密码链接</button>
+            </div>
+          </div>
+
+          <div class="share-footer">
+            <form method="post" action="/admin/shares/{{ share.id }}/password" class="password-update-form">
+              <div class="row">
+                <div class="field" style="margin-bottom: 0;">
+                  <label for="password-{{ share.id }}">修改访客提取码</label>
+                  <div class="password-wrap">
+                    <input id="password-{{ share.id }}" name="password" type="password" placeholder="输入新的访问提取码" required>
+                    <button type="button" class="icon-toggle" data-toggle-password="password-{{ share.id }}" aria-label="显示密码" title="显示密码">
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                        <circle cx="12" cy="12" r="3"></circle>
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+                <button type="submit" class="secondary">更新密码</button>
+              </div>
+            </form>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
   {% else %}
-    <section class="panel">
-      <p class="muted">No shares yet.</p>
+    <section class="panel empty-state">
+      <div class="empty-icon" aria-hidden="true">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+          <polyline points="14 2 14 8 20 8"></polyline>
+        </svg>
+      </div>
+      <h2>暂无分享</h2>
+      <p class="muted" style="margin-bottom: 0;">在上方上传你的第一个 <code>.html</code> 文件，即可生成加密分享链接。</p>
     </section>
   {% endif %}
+{% endblock %}
+
+{% block scripts %}
   <script>
+    async function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+
     document.querySelectorAll("[data-copy-target]").forEach((button) => {
       button.addEventListener("click", async () => {
         const target = document.getElementById(button.dataset.copyTarget);
         if (!target) return;
-        await navigator.clipboard.writeText(target.textContent.trim());
-        button.textContent = "Copied";
-        window.setTimeout(() => { button.textContent = button.dataset.copyLabel || "Copy"; }, 1200);
+        try {
+          await copyText(target.textContent.trim());
+          button.textContent = "已复制";
+          button.classList.add("copied");
+          window.showToast("已复制到剪贴板");
+          window.setTimeout(() => {
+            button.textContent = button.dataset.copyLabel || "复制";
+            button.classList.remove("copied");
+          }, 1400);
+        } catch {
+          window.showToast("复制失败，请手动选择复制");
+        }
       });
     });
+
+    document.querySelectorAll("[data-confirm-delete]").forEach((form) => {
+      form.addEventListener("submit", (event) => {
+        const name = form.dataset.confirmDelete || "该分享";
+        if (!window.confirm(`确定要删除「${name}」吗？删除后原链接将立即失效。`)) {
+          event.preventDefault();
+        }
+      });
+    });
+
+    const fileInput = document.getElementById("file");
+    const dropzone = document.getElementById("dropzone");
+    const selectedFile = document.getElementById("selected-file");
+    if (fileInput && dropzone && selectedFile) {
+      const updateFileLabel = () => {
+        const file = fileInput.files && fileInput.files[0];
+        if (!file) {
+          selectedFile.textContent = "";
+          return;
+        }
+        const kb = file.size < 1024 ? `${file.size} B` : `${(file.size / 1024).toFixed(1)} KB`;
+        selectedFile.textContent = `${file.name} (${kb})`;
+      };
+      fileInput.addEventListener("change", updateFileLabel);
+      ["dragenter", "dragover"].forEach((evt) => {
+        dropzone.addEventListener(evt, () => dropzone.classList.add("dragover"));
+      });
+      ["dragleave", "drop"].forEach((evt) => {
+        dropzone.addEventListener(evt, () => dropzone.classList.remove("dragover"));
+      });
+    }
+
+    const genBtn = document.getElementById("gen-password");
+    const pwdInput = document.getElementById("password");
+    if (genBtn && pwdInput) {
+      genBtn.addEventListener("click", () => {
+        const chars = "abcdefghjkmnpqrstuvwxyz23456789";
+        const bytes = new Uint8Array(6);
+        window.crypto.getRandomValues(bytes);
+        const code = Array.from(bytes, (b) => chars[b % chars.length]).join("");
+        pwdInput.value = code;
+        pwdInput.type = "text";
+        window.showToast(`已生成提取码：${code}`);
+      });
+    }
   </script>
 {% endblock %}

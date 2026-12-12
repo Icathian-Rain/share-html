@@ -1,22 +1,45 @@
 {% extends "base.html" %}
 
-{% block title %}Log in - HTML Share Vault{% endblock %}
+{% block title %}管理员登录 - HTML 加密分享库{% endblock %}
+{% block main_class %}centered{% endblock %}
 
 {% block content %}
-  <section class="panel" style="max-width: 420px;">
-    <h1>Owner login</h1>
-    <p class="muted">Sign in to upload and manage shared HTML files.</p>
-    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <section class="panel auth-card">
+    <div class="auth-badge" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+      </svg>
+    </div>
+    <h1>管理员登录</h1>
+    <p class="muted" style="margin-bottom: 22px;">登录后可上传并管理受密码保护的 HTML 页面。</p>
+    {% if error %}
+      <div class="alert error" role="alert">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <span>{{ error }}</span>
+      </div>
+    {% endif %}
     <form method="post" action="/login">
       <div class="field">
-        <label for="username">Username</label>
+        <label for="username">用户名</label>
         <input id="username" name="username" autocomplete="username" value="{{ admin_username }}" required>
       </div>
       <div class="field">
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required>
+        <label for="password">密码</label>
+        <div class="password-wrap">
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入管理员密码" required autofocus>
+          <button type="button" class="icon-toggle" data-toggle-password="password" aria-label="显示密码" title="显示密码">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
+        </div>
       </div>
-      <button type="submit">Log in</button>
+      <button type="submit" class="full-width" style="margin-top: 8px;">登录</button>
     </form>
   </section>
 {% endblock %}

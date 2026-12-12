@@ -1,18 +1,44 @@
 {% extends "base.html" %}
 
-{% block title %}Unlock {{ share.original_filename }} - HTML Share Vault{% endblock %}
+{% block title %}解锁 {{ share.original_filename }} - HTML 加密分享库{% endblock %}
+{% block main_class %}centered{% endblock %}
 
 {% block content %}
-  <section class="panel" style="max-width: 460px;">
-    <h1>Enter password</h1>
-    <p class="muted">{{ share.original_filename }}</p>
-    {% if error %}<div class="error">{{ error }}</div>{% endif %}
+  <section class="panel auth-card">
+    <div class="auth-badge" aria-hidden="true">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect>
+        <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
+      </svg>
+    </div>
+    <h1>输入访问密码</h1>
+    <p class="muted" style="margin-bottom: 22px; overflow-wrap: anywhere;">
+      受保护的页面：<strong style="color: var(--text-secondary);">{{ share.original_filename }}</strong>
+    </p>
+    {% if error %}
+      <div class="alert error" role="alert">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;">
+          <circle cx="12" cy="12" r="10"></circle>
+          <line x1="12" y1="8" x2="12" y2="12"></line>
+          <line x1="12" y1="16" x2="12.01" y2="16"></line>
+        </svg>
+        <span>{{ error }}</span>
+      </div>
+    {% endif %}
     <form method="post" action="/s/{{ share.slug }}">
       <div class="field">
-        <label for="password">Share password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" required autofocus>
+        <label for="password">提取码 / 访问密码</label>
+        <div class="password-wrap">
+          <input id="password" name="password" type="password" autocomplete="current-password" placeholder="请输入访问提取码" required autofocus>
+          <button type="button" class="icon-toggle" data-toggle-password="password" aria-label="显示密码" title="显示密码">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
+        </div>
       </div>
-      <button type="submit">View HTML</button>
+      <button type="submit" class="full-width" style="margin-top: 8px;">查看页面</button>
     </form>
   </section>
 {% endblock %}
