@@ -191,11 +191,7 @@
               </div>
             </form>
             <form method="post" action="/admin/shares/{{ share.id }}/password" class="password-update-form">
-              <div class="field">
-        <label for="description">一句话描述（可选）</label>
-        <input id="description" name="description" type="text" maxlength="200" placeholder="例如：Q4 产品核心数据周报（内部预览）">
-      </div>
-      <div class="row">
+              <div class="row">
                 <div class="field" style="margin-bottom: 0;">
                   <label for="password-{{ share.id }}">修改访客提取码</label>
                   <div class="password-wrap">

@@ -421,6 +421,7 @@ def test_description_upload_edit_and_copy_options_web_and_api(tmp_path, monkeypa
     assert admin.status_code == 200
     assert "第一行 第二行" in admin.text
     assert "复制时附带描述" in admin.text
+    assert admin.text.count('id="description"') == 1
 
     # Update description via web form
     web_update = client.post(
