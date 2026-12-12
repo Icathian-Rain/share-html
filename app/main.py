@@ -29,6 +29,14 @@ class PasswordUpdatePayload(BaseModel):
     password: str
 
 
+class DescriptionUpdatePayload(BaseModel):
+    description: str
+
+
+def normalize_description(description: str | None) -> str:
+    return " ".join((description or "").splitlines()).strip()[:200]
+
+
 class Settings:
     def __init__(self) -> None:
         self.data_dir = Path(os.getenv("HTML_SHARE_DATA_DIR", "data"))
@@ -141,16 +149,23 @@ def create_app() -> FastAPI:
         )
         file_path = settings.upload_dir / Path(share_dict["filename"]).name
         size_bytes = file_path.stat().st_size if file_path.exists() else None
+        description = share_dict.get("description") or ""
+        share_text = f"分享链接：{share_url}\n提取码：{share_dict['pickcode']}"
+        share_text_with_description = f"{description}\n{share_text}" if description else share_text
+        password_text_with_description = f"{description}\n{password_url}" if description else password_url
         return {
             "id": share_dict["id"],
             "slug": share_dict["slug"],
             "original_filename": share_dict["original_filename"],
+            "description": description,
             "file_size_bytes": size_bytes,
             "file_size": format_file_size(size_bytes),
             "pickcode": share_dict["pickcode"],
             "share_url": share_url,
             "password_url": password_url,
-            "share_text": f"分享链接：{share_url}\n提取码：{share_dict['pickcode']}",
+            "share_text": share_text,
+            "share_text_with_description": share_text_with_description,
+            "password_text_with_description": password_text_with_description,
             "created_at": share_dict["created_at"],
             "updated_at": share_dict["updated_at"],
         }
@@ -161,6 +176,7 @@ def create_app() -> FastAPI:
     def save_uploaded_share(
         file: UploadFile,
         password: str | None,
+        description: str | None = "",
         *,
         allow_auto_password: bool = False,
     ) -> tuple[Any | None, tuple[int, str] | None]:
@@ -176,6 +192,8 @@ def create_app() -> FastAPI:
             if not cleaned_password:
                 file.file.close()
                 return None, (status.HTTP_400_BAD_REQUEST, "请输入访客访问密码。")
+
+        cleaned_description = normalize_description(description)
 
         slug = unique_slug(settings.db_path)
         stored_filename = f"{slug}.html"
@@ -211,6 +229,7 @@ def create_app() -> FastAPI:
             original_filename=original_filename,
             password_hash=hash_password(cleaned_password),
             pickcode=cleaned_password,
+            description=cleaned_description,
         )
         return db.get_share_by_id(settings.db_path, share_id), None
 
@@ -285,14 +304,30 @@ def create_app() -> FastAPI:
         request: Request,
         file: UploadFile = File(...),
         password: str = Form(...),
+        description: str = Form(default=""),
         _: None = Depends(require_admin),
     ) -> Response:
-        _, err = save_uploaded_share(file, password, allow_auto_password=False)
+        _, err = save_uploaded_share(file, password, description, allow_auto_password=False)
         if err is not None:
             status_code, message = err
             return admin_error(request, message, status_code=status_code)
         return RedirectResponse(
             f"/admin?{urlencode({'message': '分享已上传'})}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    @app.post("/admin/shares/{share_id}/description")
+    def update_description(
+        share_id: int,
+        description: str = Form(default=""),
+        _: None = Depends(require_admin),
+    ) -> Response:
+        if db.get_share_by_id(settings.db_path, share_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+
+        db.update_share_description(settings.db_path, share_id, normalize_description(description))
+        return RedirectResponse(
+            f"/admin?{urlencode({'message': '描述已更新'})}",
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
@@ -355,15 +390,35 @@ def create_app() -> FastAPI:
         request: Request,
         file: UploadFile = File(...),
         password: str | None = Form(default=None),
+        description: str = Form(default=""),
         _: None = Depends(require_api_auth),
     ) -> JSONResponse:
-        share, err = save_uploaded_share(file, password, allow_auto_password=True)
+        share, err = save_uploaded_share(file, password, description, allow_auto_password=True)
         if err is not None:
             status_code, message = err
             raise HTTPException(status_code=status_code, detail=message)
         return JSONResponse(
             serialize_share(request, share),
             status_code=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.patch("/api/shares/{share_id}/description")
+    def api_update_description(
+        request: Request,
+        share_id: int,
+        payload: DescriptionUpdatePayload,
+        _: None = Depends(require_api_auth),
+    ) -> JSONResponse:
+        if db.get_share_by_id(settings.db_path, share_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share not found.")
+
+        db.update_share_description(
+            settings.db_path, share_id, normalize_description(payload.description)
+        )
+        updated = db.get_share_by_id(settings.db_path, share_id)
+        return JSONResponse(
+            serialize_share(request, updated),
             headers={"Cache-Control": "no-store"},
         )
 

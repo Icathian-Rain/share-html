@@ -65,6 +65,10 @@
           <div class="dropzone-file" id="selected-file"></div>
         </div>
       </div>
+      <div class="field">
+        <label for="description">一句话描述（可选）</label>
+        <input id="description" name="description" type="text" maxlength="200" placeholder="例如：Q4 产品核心数据周报（内部预览）">
+      </div>
       <div class="row">
         <div class="field" style="margin-bottom: 0;">
           <div class="label-row">
@@ -109,6 +113,9 @@
               </span>
               <div style="min-width: 0;">
                 <h2 style="overflow-wrap: anywhere;">{{ share.original_filename }}</h2>
+                {% if share.description %}
+                  <p class="share-desc">{{ share.description }}</p>
+                {% endif %}
                 <div class="share-meta">
                   <span>创建于 {{ share.created_at }}</span>
                   <span>&middot;</span>
@@ -145,22 +152,41 @@
           <div class="share-copy">
             <div class="url-box">
               <div class="url-label">分享文案</div>
-              <div class="share-text url" id="share-text-{{ share.id }}">分享链接：{{ share.share_url }}
+              <div class="share-text url" id="share-text-{{ share.id }}" data-desc="{{ share.description }}">分享链接：{{ share.share_url }}
 提取码：{{ share.pickcode }}</div>
             </div>
             <div class="url-box">
               <div class="url-label">带密码直达链接</div>
-              <div class="url" id="password-url-{{ share.id }}">{{ share.password_url }}</div>
+              <div class="url" id="password-url-{{ share.id }}" data-desc="{{ share.description }}">{{ share.password_url }}</div>
             </div>
-            <div class="row" style="align-items: center;">
-              <button type="button" class="secondary" data-copy-target="share-text-{{ share.id }}" data-copy-label="复制分享文案">复制分享文案</button>
-              <button type="button" class="secondary" data-copy-target="password-url-{{ share.id }}" data-copy-label="复制带密码链接">复制带密码链接</button>
+            <div class="copy-toolbar">
+              <div class="copy-buttons">
+                <button type="button" class="secondary" data-copy-target="share-text-{{ share.id }}" data-share-id="{{ share.id }}" data-copy-label="复制分享文案">复制分享文案</button>
+                <button type="button" class="secondary" data-copy-target="password-url-{{ share.id }}" data-share-id="{{ share.id }}" data-copy-label="复制带密码链接">复制带密码链接</button>
+              </div>
+              <label class="check-toggle{% if not share.description %} disabled{% endif %}">
+                <input type="checkbox" id="include-desc-{{ share.id }}" data-include-desc="{{ share.id }}" {% if share.description %}checked{% else %}disabled{% endif %}>
+                <span>复制时附带描述</span>
+              </label>
             </div>
           </div>
 
           <div class="share-footer">
-            <form method="post" action="/admin/shares/{{ share.id }}/password" class="password-update-form">
+            <form method="post" action="/admin/shares/{{ share.id }}/description" class="password-update-form">
               <div class="row">
+                <div class="field" style="margin-bottom: 0;">
+                  <label for="desc-{{ share.id }}">一句话描述</label>
+                  <input id="desc-{{ share.id }}" name="description" type="text" maxlength="200" value="{{ share.description }}" placeholder="添加或修改一句话描述（留空可清除）">
+                </div>
+                <button type="submit" class="secondary">保存描述</button>
+              </div>
+            </form>
+            <form method="post" action="/admin/shares/{{ share.id }}/password" class="password-update-form">
+              <div class="field">
+        <label for="description">一句话描述（可选）</label>
+        <input id="description" name="description" type="text" maxlength="200" placeholder="例如：Q4 产品核心数据周报（内部预览）">
+      </div>
+      <div class="row">
                 <div class="field" style="margin-bottom: 0;">
                   <label for="password-{{ share.id }}">修改访客提取码</label>
                   <div class="password-wrap">
@@ -215,11 +241,17 @@
       button.addEventListener("click", async () => {
         const target = document.getElementById(button.dataset.copyTarget);
         if (!target) return;
+        const shareId = button.dataset.shareId;
+        const toggle = shareId ? document.getElementById(`include-desc-${shareId}`) : null;
+        const desc = (target.dataset.desc || "").trim();
+        const includeDesc = Boolean(toggle && toggle.checked && desc);
+        const baseText = target.textContent.trim();
+        const textToCopy = includeDesc ? `${desc}\n${baseText}` : baseText;
         try {
-          await copyText(target.textContent.trim());
+          await copyText(textToCopy);
           button.textContent = "已复制";
           button.classList.add("copied");
-          window.showToast("已复制到剪贴板");
+          window.showToast(includeDesc ? "已复制到剪贴板（含描述）" : "已复制到剪贴板");
           window.setTimeout(() => {
             button.textContent = button.dataset.copyLabel || "复制";
             button.classList.remove("copied");

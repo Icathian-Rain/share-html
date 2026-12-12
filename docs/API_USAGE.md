@@ -49,16 +49,18 @@ export HTML_SHARE_MAX_UPLOAD_MB=20
 - **表单字段**：
   - `file`（必填）：`.html` 文件，不能为空，默认最大 20 MB。
   - `password`（可选）：访客提取码。**不传该字段时，服务端会自动生成 6 位随机提取码**。
+  - `description`（可选）：一句话描述（自动去除换行并限制 200 字符内）。
 
 ### 2.1 `curl` 示例
 
-指定提取码上传：
+指定提取码和描述上传：
 
 ```bash
 curl -X POST "http://127.0.0.1:8000/api/shares" \
   -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \
   -F "file=@report.html" \
-  -F "password=mycode"
+  -F "password=mycode" \
+  -F "description=Q4 产品数据周报"
 ```
 
 不传密码，由服务端自动生成随机提取码：
@@ -121,12 +123,15 @@ console.log(share.password_url);
   "id": 1,
   "slug": "a1b2c3d4e5",
   "original_filename": "report.html",
+  "description": "Q4 产品数据周报",
   "file_size_bytes": 2740,
   "file_size": "2.7 KB",
   "pickcode": "mycode",
   "share_url": "http://127.0.0.1:8000/s/a1b2c3d4e5",
   "password_url": "http://127.0.0.1:8000/s/a1b2c3d4e5?pwd=mycode",
   "share_text": "分享链接：http://127.0.0.1:8000/s/a1b2c3d4e5\n提取码：mycode",
+  "share_text_with_description": "Q4 产品数据周报\n分享链接：http://127.0.0.1:8000/s/a1b2c3d4e5\n提取码：mycode",
+  "password_text_with_description": "Q4 产品数据周报\nhttp://127.0.0.1:8000/s/a1b2c3d4e5?pwd=mycode",
   "created_at": "2026-12-12 05:10:00",
   "updated_at": "2026-12-12 05:10:00"
 }
@@ -216,9 +221,21 @@ curl -s "http://127.0.0.1:8000/api/shares/1" \
 
 ---
 
-## 4. 修改提取码与删除分享
+## 4. 修改描述、提取码与删除分享
 
-### 4.1 修改访客提取码
+### 4.1 修改一句话描述
+
+- **接口**：`PATCH /api/shares/{share_id}/description`
+- **请求体**：JSON `{"description": "新的描述"}`（传空字符串 `""` 可清空描述）
+
+```bash
+curl -X PATCH "http://127.0.0.1:8000/api/shares/1/description" \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"description": "更新后的周报说明"}'
+```
+
+### 4.2 修改访客提取码
 
 - **接口**：`PATCH /api/shares/{share_id}/password`
 - **请求体**：JSON `{"password": "newcode"}`

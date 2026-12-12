@@ -391,3 +391,65 @@ def test_api_upload_validation_and_session_fallback(tmp_path, monkeypatch):
     ok = client.get("/api/shares")
     assert ok.status_code == 200
     assert ok.json() == {"items": [], "total": 0}
+
+
+def test_description_upload_edit_and_copy_options_web_and_api(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch, api_token="desc-token")
+    headers = {"Authorization": "Bearer desc-token"}
+
+    # Upload via API with description (including newline normalization)
+    created = client.post(
+        "/api/shares",
+        headers=headers,
+        files={"file": ("weekly.html", b"<h1>Weekly</h1>", "text/html")},
+        data={"password": "w123", "description": "  第一行\n第二行  "},
+    )
+    assert created.status_code == 201
+    body = created.json()
+    assert body["description"] == "第一行 第二行"
+    assert body["share_text_with_description"].startswith("第一行 第二行\n分享链接：")
+    assert body["password_text_with_description"] == f"第一行 第二行\n{body['password_url']}"
+
+    # Visitor gate displays description
+    gate = client.get(f"/s/{body['slug']}")
+    assert gate.status_code == 200
+    assert "第一行 第二行" in gate.text
+
+    # Admin page shows description and copy-with-description toggle
+    login(client)
+    admin = client.get("/admin")
+    assert admin.status_code == 200
+    assert "第一行 第二行" in admin.text
+    assert "复制时附带描述" in admin.text
+
+    # Update description via web form
+    web_update = client.post(
+        f"/admin/shares/{body['id']}/description",
+        data={"description": "网页修改后的描述"},
+        follow_redirects=False,
+    )
+    assert web_update.status_code == 303
+    assert "网页修改后的描述" in client.get("/admin").text
+
+    # Update description via API (and clear it)
+    api_update = client.patch(
+        f"/api/shares/{body['id']}/description",
+        headers=headers,
+        json={"description": "API 新描述"},
+    )
+    assert api_update.status_code == 200
+    assert api_update.json()["description"] == "API 新描述"
+
+    cleared = client.patch(
+        f"/api/shares/{body['id']}/description",
+        headers=headers,
+        json={"description": ""},
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["description"] == ""
+    assert cleared.json()["share_text_with_description"] == cleared.json()["share_text"]
+    assert client.patch(
+        "/api/shares/99999/description",
+        headers=headers,
+        json={"description": "x"},
+    ).status_code == 404

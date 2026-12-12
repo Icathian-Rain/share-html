@@ -27,6 +27,7 @@ def init_db(db_path: Path) -> None:
                 original_filename TEXT NOT NULL,
                 password_hash TEXT NOT NULL,
                 pickcode TEXT NOT NULL DEFAULT '',
+                description TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             )
@@ -38,6 +39,8 @@ def init_db(db_path: Path) -> None:
         }
         if "pickcode" not in columns:
             db.execute("ALTER TABLE shares ADD COLUMN pickcode TEXT NOT NULL DEFAULT ''")
+        if "description" not in columns:
+            db.execute("ALTER TABLE shares ADD COLUMN description TEXT NOT NULL DEFAULT ''")
         db.execute(
             """
             UPDATE shares
@@ -62,14 +65,15 @@ def create_share(
     original_filename: str,
     password_hash: str,
     pickcode: str,
+    description: str = "",
 ) -> int:
     with connect(db_path) as db:
         cursor = db.execute(
             """
-            INSERT INTO shares (slug, filename, original_filename, password_hash, pickcode)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO shares (slug, filename, original_filename, password_hash, pickcode, description)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (slug, filename, original_filename, password_hash, pickcode),
+            (slug, filename, original_filename, password_hash, pickcode, description),
         )
         return int(cursor.lastrowid)
 
@@ -93,6 +97,18 @@ def update_share_password(db_path: Path, share_id: int, password_hash: str, pick
             WHERE id = ?
             """,
             (password_hash, pickcode, share_id),
+        )
+
+
+def update_share_description(db_path: Path, share_id: int, description: str) -> None:
+    with connect(db_path) as db:
+        db.execute(
+            """
+            UPDATE shares
+            SET description = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (description, share_id),
         )
 
 

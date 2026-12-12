@@ -524,15 +524,74 @@
     .share-footer {
       border-top: 1px solid var(--line);
       padding-top: 14px;
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px 18px;
+      align-items: end;
+    }
+
+    .share-desc {
+      margin: 4px 0 6px;
+      font-size: 0.9rem;
+      color: var(--text-secondary);
+      overflow-wrap: anywhere;
+    }
+
+    .copy-toolbar {
       display: flex;
-      align-items: flex-end;
+      align-items: center;
       justify-content: space-between;
-      gap: 12px;
+      gap: 10px;
       flex-wrap: wrap;
     }
 
+    .copy-buttons {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .check-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      margin: 0;
+      font-size: 0.85rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .check-toggle input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      min-height: 16px;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+    }
+
+    .check-toggle.disabled {
+      color: var(--muted);
+      cursor: not-allowed;
+      opacity: 0.7;
+    }
+
+    .gate-desc {
+      margin: -10px 0 20px;
+      padding: 10px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--panel-subtle);
+      border: 1px solid var(--line);
+      color: var(--text-secondary);
+      font-size: 0.9rem;
+      overflow-wrap: anywhere;
+    }
+
     .password-update-form {
-      flex: 1 1 320px;
+      min-width: 0;
     }
 
     .empty-state {

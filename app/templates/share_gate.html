@@ -15,6 +15,9 @@
     <p class="muted" style="margin-bottom: 22px; overflow-wrap: anywhere;">
       受保护的页面：<strong style="color: var(--text-secondary);">{{ share.original_filename }}</strong>
     </p>
+    {% if share.description %}
+      <div class="gate-desc">{{ share.description }}</div>
+    {% endif %}
     {% if error %}
       <div class="alert error" role="alert">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink: 0;">

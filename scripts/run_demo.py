@@ -32,6 +32,7 @@ SAMPLE_PAGES: list[dict[str, str | None]] = [
     {
         "filename": "q4-product-metrics.html",
         "password": "metrics2026",
+        "description": "Q4 产品核心指标周报（含 WAU、API 调用量与留存率）",
         "html": """<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -100,6 +101,7 @@ SAMPLE_PAGES: list[dict[str, str | None]] = [
     {
         "filename": "release-notes-v2.html",
         "password": "v2release",
+        "description": "HTML 加密分享库 v2.0 发布说明与新特性汇总",
         "html": """<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -140,6 +142,7 @@ SAMPLE_PAGES: list[dict[str, str | None]] = [
     {
         "filename": "design-review-checklist.html",
         "password": None,  # Demonstrate auto-generated 6-char pickcode via API
+        "description": "上线前设计评审检查清单（暗色主题交互版）",
         "html": """<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -198,7 +201,11 @@ def seed_via_api(base_url: str, api_token: str) -> list[dict]:
         if filename in existing_names:
             continue
         html_bytes = str(sample["html"]).encode("utf-8")
-        data = {"password": sample["password"]} if sample["password"] else {}
+        data: dict[str, str] = {}
+        if sample["password"]:
+            data["password"] = sample["password"]
+        if sample.get("description"):
+            data["description"] = str(sample["description"])
         resp = httpx.post(
             f"{base_url}/api/shares",
             headers=headers,
