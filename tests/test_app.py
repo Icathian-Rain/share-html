@@ -453,3 +453,29 @@ def test_description_upload_edit_and_copy_options_web_and_api(tmp_path, monkeypa
         headers=headers,
         json={"description": "x"},
     ).status_code == 404
+
+
+def test_llms_txt_and_guide_page(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch, api_token="super-secret-do-not-leak")
+
+    llms = client.get(
+        "/llms.txt",
+        headers={
+            "X-Forwarded-Proto": "https",
+            "X-Forwarded-Host": "share.example.com",
+        },
+    )
+    assert llms.status_code == 200
+    assert llms.headers["content-type"].startswith("text/markdown")
+    assert llms.headers.get("x-robots-tag") == "noindex"
+    assert "https://share.example.com/api/shares" in llms.text
+    assert "/api/shares/{id}/description" in llms.text
+    assert "super-secret-do-not-leak" not in llms.text
+
+    guide = client.get("/guide")
+    assert guide.status_code == 200
+    assert guide.headers.get("x-robots-tag") == "noindex"
+    assert "AI / API 接入指南" in guide.text
+    assert "http://testserver/llms.txt" in guide.text
+    assert "复制 AI 接入指令" in guide.text
+    assert "super-secret-do-not-leak" not in guide.text

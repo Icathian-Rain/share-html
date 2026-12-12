@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
@@ -78,22 +78,125 @@ def is_https_request(request: Request) -> bool:
     return request.url.scheme == "https"
 
 
-def build_share_urls(request: Request, settings: Settings, slug: str, pickcode: str) -> tuple[str, str]:
+def get_public_base_url(request: Request, settings: Settings) -> str:
     if settings.public_base_url:
-        base = settings.public_base_url
-    else:
-        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
-        forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
-        if forwarded_proto or forwarded_host:
-            scheme = forwarded_proto or request.url.scheme
-            host = forwarded_host or request.headers.get("host") or request.url.netloc
-            base = f"{scheme}://{host}"
-        else:
-            base = str(request.base_url).rstrip("/")
+        return settings.public_base_url
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+    forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+    if forwarded_proto or forwarded_host:
+        scheme = forwarded_proto or request.url.scheme
+        host = forwarded_host or request.headers.get("host") or request.url.netloc
+        return f"{scheme}://{host}"
+    return str(request.base_url).rstrip("/")
 
+
+def build_share_urls(request: Request, settings: Settings, slug: str, pickcode: str) -> tuple[str, str]:
+    base = get_public_base_url(request, settings)
     share_url = f"{base}/s/{slug}"
     password_url = f"{share_url}?{urlencode({'pwd': pickcode})}"
     return share_url, password_url
+
+
+def build_llms_txt(base_url: str, max_upload_mb: int) -> str:
+    return f"""# HTML Share Vault — AI / Agent API Guide
+
+Base URL: {base_url}
+OpenAPI Schema: {base_url}/openapi.json
+
+Self-hosted service for uploading password-protected `.html` pages and generating shareable links.
+
+## Authentication
+
+All `/api/shares` endpoints require Bearer token authentication:
+
+    Authorization: Bearer <HTML_SHARE_API_TOKEN>
+
+(An authenticated admin session cookie is also accepted.)
+
+## Endpoints
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| POST | `/api/shares` | Upload a `.html` file (`multipart/form-data`) |
+| GET | `/api/shares` | List all uploaded shares (newest first) |
+| GET | `/api/shares/{{id}}` | Get details for a single share |
+| PATCH | `/api/shares/{{id}}/description` | Update or clear one-line description |
+| PATCH | `/api/shares/{{id}}/password` | Update visitor password / pickcode |
+| DELETE | `/api/shares/{{id}}` | Delete share metadata and HTML file |
+
+## 1. Upload HTML (`POST /api/shares`)
+
+- Content-Type: `multipart/form-data`
+- Fields:
+  - `file` (required): `.html` file, non-empty, max {max_upload_mb} MB
+  - `password` (optional): visitor password; omit to auto-generate a 6-character pickcode
+  - `description` (optional): one-line description (max 200 chars, newlines collapsed)
+
+Example:
+
+```bash
+curl -X POST "{base_url}/api/shares" \\
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \\
+  -F "file=@report.html" \\
+  -F "password=mycode" \\
+  -F "description=Q4 product metrics report"
+```
+
+Response (`201 Created`):
+
+```json
+{{
+  "id": 1,
+  "slug": "a1b2c3d4e5",
+  "original_filename": "report.html",
+  "description": "Q4 product metrics report",
+  "file_size_bytes": 2048,
+  "file_size": "2.0 KB",
+  "pickcode": "mycode",
+  "share_url": "{base_url}/s/a1b2c3d4e5",
+  "password_url": "{base_url}/s/a1b2c3d4e5?pwd=mycode",
+  "share_text": "分享链接：{base_url}/s/a1b2c3d4e5\\n提取码：mycode",
+  "share_text_with_description": "Q4 product metrics report\\n分享链接：{base_url}/s/a1b2c3d4e5\\n提取码：mycode",
+  "password_text_with_description": "Q4 product metrics report\\n{base_url}/s/a1b2c3d4e5?pwd=mycode",
+  "created_at": "2026-12-12 05:00:00",
+  "updated_at": "2026-12-12 05:00:00"
+}}
+```
+
+## 2. List Shares (`GET /api/shares`)
+
+```bash
+curl -s "{base_url}/api/shares" \\
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN"
+```
+
+Response (`200 OK`): `{{"items": [ ... ], "total": N}}`
+
+## 3. Update Description (`PATCH /api/shares/{{id}}/description`)
+
+```bash
+curl -X PATCH "{base_url}/api/shares/1/description" \\
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{{"description": "Updated one-line summary"}}'
+```
+
+## 4. Update Password (`PATCH /api/shares/{{id}}/password`)
+
+```bash
+curl -X PATCH "{base_url}/api/shares/1/password" \\
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -d '{{"password": "newcode"}}'
+```
+
+## 5. Delete Share (`DELETE /api/shares/{{id}}`)
+
+```bash
+curl -X DELETE "{base_url}/api/shares/1" \\
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN"
+```
+"""
 
 
 def format_file_size(size_bytes: int | None) -> str:
@@ -242,6 +345,43 @@ def create_app() -> FastAPI:
     @app.get("/healthz")
     def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/llms.txt", response_class=PlainTextResponse)
+    def llms_txt(request: Request) -> PlainTextResponse:
+        base_url = get_public_base_url(request, settings)
+        max_upload_mb = settings.max_upload_bytes // (1024 * 1024)
+        return PlainTextResponse(
+            build_llms_txt(base_url, max_upload_mb),
+            media_type="text/markdown; charset=utf-8",
+            headers={"X-Robots-Tag": "noindex"},
+        )
+
+    @app.get("/guide", response_class=HTMLResponse)
+    def api_guide(request: Request) -> HTMLResponse:
+        base_url = get_public_base_url(request, settings)
+        max_upload_mb = settings.max_upload_bytes // (1024 * 1024)
+        llms_url = f"{base_url}/llms.txt"
+        openapi_url = f"{base_url}/openapi.json"
+        ai_prompt = (
+            f"请先阅读 {llms_url} 了解 HTML 加密分享库的 API 规范。\n"
+            f"使用我提供的 Bearer Token（Authorization: Bearer <TOKEN>）调用 {base_url}/api/shares "
+            f"上传 HTML 文件（可附带 password 和 description），完成后把返回的 share_text_with_description "
+            f"和 password_url 发给我。"
+        )
+        response = templates.TemplateResponse(
+            request,
+            "guide.html",
+            {
+                "base_url": base_url,
+                "llms_url": llms_url,
+                "openapi_url": openapi_url,
+                "ai_prompt": ai_prompt,
+                "llms_markdown": build_llms_txt(base_url, max_upload_mb),
+                "is_admin": is_authenticated(request),
+            },
+        )
+        response.headers["X-Robots-Tag"] = "noindex"
+        return response
 
     @app.get("/login", response_class=HTMLResponse)
     def login_form(request: Request, error: str | None = None) -> HTMLResponse:

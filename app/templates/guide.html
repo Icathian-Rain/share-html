@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+
+{% block title %}AI / API 接入指南 - HTML 加密分享库{% endblock %}
+
+{% block nav %}
+  <div class="nav-group">
+    {% if is_admin %}
+      <a class="button secondary" href="/admin">返回后台</a>
+    {% else %}
+      <a class="button secondary" href="/login">管理员登录</a>
+    {% endif %}
+  </div>
+{% endblock %}
+
+{% block content %}
+  <div class="page-head">
+    <div>
+      <h1>AI / API 接入指南</h1>
+      <p class="muted" style="margin-bottom: 0;">让 AI Agent 或外部脚本自动上传 HTML 并获取加密分享链接。</p>
+    </div>
+    <span class="pill">
+      <span class="pill-dot"></span>
+      <span>Bearer Token 鉴权</span>
+    </span>
+  </div>
+
+  <section class="panel">
+    <h2 style="margin-bottom: 8px;">1. 给 AI 读取的文档地址</h2>
+    <p class="muted small" style="margin-bottom: 14px;">
+      直接把下面的 <code>/llms.txt</code> 地址发给支持联网的 AI Agent（如 Claude、Cursor、Codex、Antigravity 等），它即可自行学习完整接口规范。
+    </p>
+    <div class="share-copy">
+      <div class="url-box">
+        <div class="url-label">AI 专用纯文本规范（Markdown）</div>
+        <div class="url" id="llms-url">{{ llms_url }}</div>
+      </div>
+      <div class="url-box">
+        <div class="url-label">OpenAPI Schema（适用于 Dify / Coze / GPTs / n8n）</div>
+        <div class="url" id="openapi-url">{{ openapi_url }}</div>
+      </div>
+      <div class="copy-buttons">
+        <button type="button" class="secondary" data-copy-target="llms-url" data-copy-label="复制 llms.txt 地址">复制 llms.txt 地址</button>
+        <button type="button" class="secondary" data-copy-target="openapi-url" data-copy-label="复制 OpenAPI 地址">复制 OpenAPI 地址</button>
+        <a class="button secondary" href="/llms.txt" target="_blank" rel="noreferrer">打开 llms.txt</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2 style="margin-bottom: 8px;">2. 一键复制给 AI 的接入指令</h2>
+    <p class="muted small" style="margin-bottom: 14px;">
+      复制以下提示词并替换 <code>&lt;TOKEN&gt;</code> 为你配置的 <code>HTML_SHARE_API_TOKEN</code>，直接发送给任意 AI 即可使用。
+    </p>
+    <div class="share-copy">
+      <div class="url-box">
+        <div class="url share-text" id="ai-prompt">{{ ai_prompt }}</div>
+      </div>
+      <div class="copy-buttons">
+        <button type="button" data-copy-target="ai-prompt" data-copy-label="复制 AI 接入指令">复制 AI 接入指令</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="share-header" style="margin-bottom: 12px;">
+      <div>
+        <h2 style="margin-bottom: 2px;">3. 完整接口规范（llms.txt 原文）</h2>
+        <p class="muted small" style="margin-bottom: 0;">如果 AI 不支持联网抓取，也可以一键复制整份规范粘贴给它。</p>
+      </div>
+      <button type="button" class="secondary" data-copy-target="llms-raw" data-copy-label="复制完整规范">复制完整规范</button>
+    </div>
+    <pre class="code-block" id="llms-raw">{{ llms_markdown }}</pre>
+  </section>
+{% endblock %}
+
+{% block scripts %}
+  <script>
+    async function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return;
+      }
+      const textarea = document.createElement("textarea");
+      textarea.value = text;
+      textarea.style.position = "fixed";
+      textarea.style.opacity = "0";
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand("copy");
+      document.body.removeChild(textarea);
+    }
+
+    document.querySelectorAll("[data-copy-target]").forEach((button) => {
+      button.addEventListener("click", async () => {
+        const target = document.getElementById(button.dataset.copyTarget);
+        if (!target) return;
+        try {
+          await copyText(target.textContent.trim());
+          button.textContent = "已复制";
+          button.classList.add("copied");
+          window.showToast("已复制到剪贴板");
+          window.setTimeout(() => {
+            button.textContent = button.dataset.copyLabel || "复制";
+            button.classList.remove("copied");
+          }, 1400);
+        } catch {
+          window.showToast("复制失败，请手动选择复制");
+        }
+      });
+    });
+  </script>
+{% endblock %}
