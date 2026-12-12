@@ -95,6 +95,47 @@ Use [DEPLOY_STATUS.md](DEPLOY_STATUS.md) as the shared deployment handoff templa
 See [docs/AGENT_COLLABORATION.md](docs/AGENT_COLLABORATION.md) for the short workflow
 between a local coding agent and a server deployment agent coordinating through GitHub.
 
+## JSON API (Scripts & Automation)
+
+See [docs/API_USAGE.md](docs/API_USAGE.md) for the full Chinese usage & API guide (including `curl`, Python, and Node.js examples for uploading HTML and listing shares).
+
+Set `HTML_SHARE_API_TOKEN` to enable Bearer token authentication (logged-in admin session cookies are also accepted):
+
+```bash
+export HTML_SHARE_API_TOKEN="$(openssl rand -hex 24)"
+```
+
+Upload an HTML file (if `password` is omitted, a 6-character pickcode is generated automatically):
+
+```bash
+curl -X POST https://share.example.com/api/shares \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \
+  -F "file=@report.html" \
+  -F "password=mycode"
+```
+
+List all shares:
+
+```bash
+curl https://share.example.com/api/shares \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN"
+```
+
+Get a single share, update password, or delete:
+
+```bash
+curl https://share.example.com/api/shares/1 \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN"
+
+curl -X PATCH https://share.example.com/api/shares/1/password \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"password": "newcode"}'
+
+curl -X DELETE https://share.example.com/api/shares/1 \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN"
+```
+
 ## Configuration
 
 Environment variables:
@@ -102,6 +143,9 @@ Environment variables:
 - `HTML_SHARE_ADMIN_USER`: owner username, default `admin`.
 - `HTML_SHARE_ADMIN_PASSWORD_HASH`: PBKDF2 admin password hash. Preferred for production.
 - `HTML_SHARE_ADMIN_PASSWORD`: owner password, default `change-me`. Ignored when `HTML_SHARE_ADMIN_PASSWORD_HASH` is set.
+- `HTML_SHARE_API_TOKEN`: Bearer token for `/api/shares` endpoints. Disabled when unset or empty.
+- `HTML_SHARE_PUBLIC_BASE_URL`: optional public base URL (e.g. `https://share.example.com`) used when building share links.
+- `HTML_SHARE_MAX_UPLOAD_MB`: maximum `.html` upload size in MB, default `20`.
 - `HTML_SHARE_SESSION_SECRET`: cookie secret. A random value is generated at process start if omitted.
 - `HTML_SHARE_DATA_DIR`: data directory, default `data`.
 - `HTML_SHARE_DB`: SQLite database path, default `data/app.db`.
