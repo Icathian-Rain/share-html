@@ -1,18 +1,32 @@
 import os
 import secrets
-import shutil
 from pathlib import Path
+from typing import Any
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile, status
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 
 from app import db
-from app.security import hash_password, verify_password
+from app.security import (
+    create_session_token,
+    hash_password,
+    verify_password,
+    verify_session_token,
+)
 
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
+CHUNK_SIZE = 64 * 1024
+SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 7
+PICKCODE_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"
+
+
+class PasswordUpdatePayload(BaseModel):
+    password: str
 
 
 class Settings:
@@ -23,13 +37,65 @@ class Settings:
         self.admin_username = os.getenv("HTML_SHARE_ADMIN_USER", "admin")
         self.admin_password = os.getenv("HTML_SHARE_ADMIN_PASSWORD", "change-me")
         self.admin_password_hash = os.getenv("HTML_SHARE_ADMIN_PASSWORD_HASH")
+        self.api_token = os.getenv("HTML_SHARE_API_TOKEN", "").strip()
         self.session_cookie = "html_share_session"
         self.session_secret = os.getenv("HTML_SHARE_SESSION_SECRET", secrets.token_hex(32))
+        self.public_base_url = os.getenv("HTML_SHARE_PUBLIC_BASE_URL", "").strip().rstrip("/")
+        max_mb_raw = os.getenv("HTML_SHARE_MAX_UPLOAD_MB", "20")
+        try:
+            max_mb = max(1, int(max_mb_raw))
+        except ValueError:
+            max_mb = 20
+        self.max_upload_bytes = max_mb * 1024 * 1024
 
     def verify_admin_password(self, password: str) -> bool:
         if self.admin_password_hash:
             return verify_password(password, self.admin_password_hash)
         return secrets.compare_digest(password, self.admin_password)
+
+    def verify_api_token(self, token: str) -> bool:
+        if not self.api_token:
+            return False
+        return secrets.compare_digest(token, self.api_token)
+
+
+def generate_pickcode(length: int = 6) -> str:
+    return "".join(secrets.choice(PICKCODE_ALPHABET) for _ in range(length))
+
+
+def is_https_request(request: Request) -> bool:
+    forwarded_proto = request.headers.get("x-forwarded-proto", "")
+    if forwarded_proto:
+        return forwarded_proto.split(",")[0].strip().lower() == "https"
+    return request.url.scheme == "https"
+
+
+def build_share_urls(request: Request, settings: Settings, slug: str, pickcode: str) -> tuple[str, str]:
+    if settings.public_base_url:
+        base = settings.public_base_url
+    else:
+        forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip()
+        forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+        if forwarded_proto or forwarded_host:
+            scheme = forwarded_proto or request.url.scheme
+            host = forwarded_host or request.headers.get("host") or request.url.netloc
+            base = f"{scheme}://{host}"
+        else:
+            base = str(request.base_url).rstrip("/")
+
+    share_url = f"{base}/s/{slug}"
+    password_url = f"{share_url}?{urlencode({'pwd': pickcode})}"
+    return share_url, password_url
+
+
+def format_file_size(size_bytes: int | None) -> str:
+    if size_bytes is None:
+        return "—"
+    if size_bytes < 1024:
+        return f"{size_bytes} B"
+    if size_bytes < 1024 * 1024:
+        return f"{size_bytes / 1024:.1f} KB"
+    return f"{size_bytes / (1024 * 1024):.2f} MB"
 
 
 def create_app() -> FastAPI:
@@ -42,7 +108,16 @@ def create_app() -> FastAPI:
 
     def is_authenticated(request: Request) -> bool:
         cookie_value = request.cookies.get(settings.session_cookie)
-        return bool(cookie_value) and secrets.compare_digest(cookie_value, settings.session_secret)
+        if not cookie_value:
+            return False
+        return verify_session_token(cookie_value, settings.admin_username, settings.session_secret)
+
+    def has_valid_api_token(request: Request) -> bool:
+        auth_header = request.headers.get("authorization", "")
+        scheme, _, token = auth_header.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            return False
+        return settings.verify_api_token(token.strip())
 
     def require_admin(request: Request) -> None:
         if not is_authenticated(request):
@@ -50,6 +125,94 @@ def create_app() -> FastAPI:
                 status_code=status.HTTP_303_SEE_OTHER,
                 headers={"Location": "/login"},
             )
+
+    def require_api_auth(request: Request) -> None:
+        if not (has_valid_api_token(request) or is_authenticated(request)):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Unauthorized",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    def serialize_share(request: Request, row: Any) -> dict[str, Any]:
+        share_dict = db.row_to_dict(row)
+        share_url, password_url = build_share_urls(
+            request, settings, share_dict["slug"], share_dict["pickcode"]
+        )
+        file_path = settings.upload_dir / Path(share_dict["filename"]).name
+        size_bytes = file_path.stat().st_size if file_path.exists() else None
+        return {
+            "id": share_dict["id"],
+            "slug": share_dict["slug"],
+            "original_filename": share_dict["original_filename"],
+            "file_size_bytes": size_bytes,
+            "file_size": format_file_size(size_bytes),
+            "pickcode": share_dict["pickcode"],
+            "share_url": share_url,
+            "password_url": password_url,
+            "share_text": f"分享链接：{share_url}\n提取码：{share_dict['pickcode']}",
+            "created_at": share_dict["created_at"],
+            "updated_at": share_dict["updated_at"],
+        }
+
+    def build_share_view_models(request: Request) -> list[dict[str, Any]]:
+        return [serialize_share(request, row) for row in db.list_shares(settings.db_path)]
+
+    def save_uploaded_share(
+        file: UploadFile,
+        password: str | None,
+        *,
+        allow_auto_password: bool = False,
+    ) -> tuple[Any | None, tuple[int, str] | None]:
+        original_filename = Path(file.filename or "").name
+        if not original_filename.lower().endswith(".html"):
+            file.file.close()
+            return None, (status.HTTP_400_BAD_REQUEST, "仅支持上传 .html 文件。")
+
+        if password is None and allow_auto_password:
+            cleaned_password = generate_pickcode()
+        else:
+            cleaned_password = (password or "").strip()
+            if not cleaned_password:
+                file.file.close()
+                return None, (status.HTTP_400_BAD_REQUEST, "请输入访客访问密码。")
+
+        slug = unique_slug(settings.db_path)
+        stored_filename = f"{slug}.html"
+        destination = settings.upload_dir / stored_filename
+        total_bytes = 0
+        try:
+            with destination.open("wb") as output:
+                while True:
+                    chunk = file.file.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > settings.max_upload_bytes:
+                        output.close()
+                        destination.unlink(missing_ok=True)
+                        max_mb = settings.max_upload_bytes // (1024 * 1024)
+                        return None, (
+                            status.HTTP_413_CONTENT_TOO_LARGE,
+                            f"文件大小超过上限（最大 {max_mb} MB）。",
+                        )
+                    output.write(chunk)
+        finally:
+            file.file.close()
+
+        if total_bytes == 0:
+            destination.unlink(missing_ok=True)
+            return None, (status.HTTP_400_BAD_REQUEST, "上传的 HTML 文件不能为空。")
+
+        share_id = db.create_share(
+            settings.db_path,
+            slug=slug,
+            filename=stored_filename,
+            original_filename=original_filename,
+            password_hash=hash_password(cleaned_password),
+            pickcode=cleaned_password,
+        )
+        return db.get_share_by_id(settings.db_path, share_id), None
 
     @app.get("/", response_class=HTMLResponse)
     def home(request: Request) -> Response:
@@ -71,20 +234,29 @@ def create_app() -> FastAPI:
 
     @app.post("/login")
     def login(request: Request, username: str = Form(...), password: str = Form(...)) -> Response:
-        if username != settings.admin_username or not settings.verify_admin_password(password):
+        valid_user = secrets.compare_digest(username, settings.admin_username)
+        valid_password = settings.verify_admin_password(password)
+        if not (valid_user and valid_password):
             return templates.TemplateResponse(
                 request,
                 "login.html",
-                {"error": "Invalid username or password.", "admin_username": settings.admin_username},
+                {"error": "用户名或密码错误。", "admin_username": settings.admin_username},
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
 
+        token = create_session_token(
+            settings.admin_username,
+            settings.session_secret,
+            max_age_seconds=SESSION_MAX_AGE_SECONDS,
+        )
         response = RedirectResponse("/admin", status_code=status.HTTP_303_SEE_OTHER)
         response.set_cookie(
             settings.session_cookie,
-            settings.session_secret,
+            token,
+            max_age=SESSION_MAX_AGE_SECONDS,
             httponly=True,
             samesite="lax",
+            secure=is_https_request(request),
         )
         return response
 
@@ -96,11 +268,17 @@ def create_app() -> FastAPI:
 
     @app.get("/admin", response_class=HTMLResponse)
     def admin(request: Request, _: None = Depends(require_admin)) -> HTMLResponse:
-        return templates.TemplateResponse(
+        response = templates.TemplateResponse(
             request,
             "admin.html",
-            {"shares": db.list_shares(settings.db_path), "message": request.query_params.get("message")},
+            {
+                "shares": build_share_view_models(request),
+                "message": request.query_params.get("message"),
+                "max_upload_mb": settings.max_upload_bytes // (1024 * 1024),
+            },
         )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.post("/admin/shares")
     def upload_share(
@@ -109,27 +287,14 @@ def create_app() -> FastAPI:
         password: str = Form(...),
         _: None = Depends(require_admin),
     ) -> Response:
-        original_filename = Path(file.filename or "").name
-        if not original_filename.lower().endswith(".html"):
-            return admin_error(request, "Only .html files are accepted.")
-        if not password.strip():
-            return admin_error(request, "A visitor password is required.")
-
-        slug = unique_slug(settings.db_path)
-        stored_filename = f"{slug}.html"
-        destination = settings.upload_dir / stored_filename
-        with destination.open("wb") as output:
-            shutil.copyfileobj(file.file, output)
-
-        db.create_share(
-            settings.db_path,
-            slug=slug,
-            filename=stored_filename,
-            original_filename=original_filename,
-            password_hash=hash_password(password.strip()),
-            pickcode=password.strip(),
+        _, err = save_uploaded_share(file, password, allow_auto_password=False)
+        if err is not None:
+            status_code, message = err
+            return admin_error(request, message, status_code=status_code)
+        return RedirectResponse(
+            f"/admin?{urlencode({'message': '分享已上传'})}",
+            status_code=status.HTTP_303_SEE_OTHER,
         )
-        return RedirectResponse("/admin?message=Share+uploaded", status_code=status.HTTP_303_SEE_OTHER)
 
     @app.post("/admin/shares/{share_id}/password")
     def update_password(
@@ -138,20 +303,109 @@ def create_app() -> FastAPI:
         password: str = Form(...),
         _: None = Depends(require_admin),
     ) -> Response:
-        if not password.strip():
-            return admin_error(request, "A visitor password is required.")
+        cleaned_password = password.strip()
+        if not cleaned_password:
+            return admin_error(request, "请输入访客访问密码。")
         if db.get_share_by_id(settings.db_path, share_id) is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
 
-        db.update_share_password(settings.db_path, share_id, hash_password(password.strip()), password.strip())
-        return RedirectResponse("/admin?message=Password+updated", status_code=status.HTTP_303_SEE_OTHER)
+        db.update_share_password(
+            settings.db_path, share_id, hash_password(cleaned_password), cleaned_password
+        )
+        return RedirectResponse(
+            f"/admin?{urlencode({'message': '访问密码已更新'})}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
 
     @app.post("/admin/shares/{share_id}/delete")
     def delete_share(share_id: int, _: None = Depends(require_admin)) -> Response:
         share = db.delete_share(settings.db_path, share_id)
         if share is not None:
-            (settings.upload_dir / share["filename"]).unlink(missing_ok=True)
-        return RedirectResponse("/admin?message=Share+deleted", status_code=status.HTTP_303_SEE_OTHER)
+            safe_name = Path(share["filename"]).name
+            (settings.upload_dir / safe_name).unlink(missing_ok=True)
+        return RedirectResponse(
+            f"/admin?{urlencode({'message': '分享已删除'})}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
+    @app.get("/api/shares")
+    def api_list_shares(request: Request, _: None = Depends(require_api_auth)) -> JSONResponse:
+        items = [serialize_share(request, row) for row in db.list_shares(settings.db_path)]
+        return JSONResponse(
+            {"items": items, "total": len(items)},
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/shares/{share_id}")
+    def api_get_share(
+        request: Request,
+        share_id: int,
+        _: None = Depends(require_api_auth),
+    ) -> JSONResponse:
+        share = db.get_share_by_id(settings.db_path, share_id)
+        if share is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share not found.")
+        return JSONResponse(
+            serialize_share(request, share),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.post("/api/shares", status_code=status.HTTP_201_CREATED)
+    def api_upload_share(
+        request: Request,
+        file: UploadFile = File(...),
+        password: str | None = Form(default=None),
+        _: None = Depends(require_api_auth),
+    ) -> JSONResponse:
+        share, err = save_uploaded_share(file, password, allow_auto_password=True)
+        if err is not None:
+            status_code, message = err
+            raise HTTPException(status_code=status_code, detail=message)
+        return JSONResponse(
+            serialize_share(request, share),
+            status_code=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.patch("/api/shares/{share_id}/password")
+    def api_update_password(
+        request: Request,
+        share_id: int,
+        payload: PasswordUpdatePayload,
+        _: None = Depends(require_api_auth),
+    ) -> JSONResponse:
+        cleaned_password = payload.password.strip()
+        if not cleaned_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="A visitor password is required.",
+            )
+        if db.get_share_by_id(settings.db_path, share_id) is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share not found.")
+
+        db.update_share_password(
+            settings.db_path, share_id, hash_password(cleaned_password), cleaned_password
+        )
+        updated = db.get_share_by_id(settings.db_path, share_id)
+        return JSONResponse(
+            serialize_share(request, updated),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.delete("/api/shares/{share_id}")
+    def api_delete_share(
+        share_id: int,
+        _: None = Depends(require_api_auth),
+    ) -> JSONResponse:
+        share = db.delete_share(settings.db_path, share_id)
+        if share is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Share not found.")
+        safe_name = Path(share["filename"]).name
+        (settings.upload_dir / safe_name).unlink(missing_ok=True)
+        return JSONResponse(
+            {"deleted": True, "id": share_id, "slug": share["slug"]},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.get("/s/{slug}", response_class=HTMLResponse)
     def share_gate(request: Request, slug: str, error: str | None = None, pwd: str | None = None) -> Response:
@@ -174,22 +428,40 @@ def create_app() -> FastAPI:
             return templates.TemplateResponse(
                 request,
                 "share_gate.html",
-                {"share": share, "error": "Incorrect password."},
+                {"share": share, "error": "访问密码错误，请重试。"},
                 status_code=status.HTTP_401_UNAUTHORIZED,
             )
 
-        html_path = settings.upload_dir / share["filename"]
+        html_path = settings.upload_dir / Path(share["filename"]).name
         if not html_path.exists():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
-        return HTMLResponse(html_path.read_text(encoding="utf-8"))
+        raw_bytes = html_path.read_bytes()
+        try:
+            text = raw_bytes.decode("utf-8")
+            response: Response = HTMLResponse(text)
+        except UnicodeDecodeError:
+            response = Response(content=raw_bytes, media_type="text/html")
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
-    def admin_error(request: Request, message: str) -> HTMLResponse:
-        return templates.TemplateResponse(
+    def admin_error(
+        request: Request,
+        message: str,
+        status_code: int = status.HTTP_400_BAD_REQUEST,
+    ) -> HTMLResponse:
+        response = templates.TemplateResponse(
             request,
             "admin.html",
-            {"shares": db.list_shares(settings.db_path), "error": message, "message": None},
-            status_code=status.HTTP_400_BAD_REQUEST,
+            {
+                "shares": build_share_view_models(request),
+                "error": message,
+                "message": None,
+                "max_upload_mb": settings.max_upload_bytes // (1024 * 1024),
+            },
+            status_code=status_code,
         )
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     return app
 

@@ -1,13 +1,19 @@
+from contextlib import contextmanager
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
+@contextmanager
+def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     connection = sqlite3.connect(db_path)
     connection.row_factory = sqlite3.Row
-    return connection
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def init_db(db_path: Path) -> None:
@@ -56,15 +62,16 @@ def create_share(
     original_filename: str,
     password_hash: str,
     pickcode: str,
-) -> None:
+) -> int:
     with connect(db_path) as db:
-        db.execute(
+        cursor = db.execute(
             """
             INSERT INTO shares (slug, filename, original_filename, password_hash, pickcode)
             VALUES (?, ?, ?, ?, ?)
             """,
             (slug, filename, original_filename, password_hash, pickcode),
         )
+        return int(cursor.lastrowid)
 
 
 def get_share_by_slug(db_path: Path, slug: str) -> sqlite3.Row | None:
