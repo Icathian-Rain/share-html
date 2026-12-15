@@ -127,6 +127,10 @@
                 {% endif %}
                 <div class="share-meta">
                   <span>创建于 {{ share.created_at }}</span>
+                  {% if share.updated_at and share.updated_at != share.created_at %}
+                    <span>&middot;</span>
+                    <span>更新于 {{ share.updated_at }}</span>
+                  {% endif %}
                   <span>&middot;</span>
                   <span>{{ share.file_size }}</span>
                   <span>&middot;</span>
@@ -181,6 +185,15 @@
           </div>
 
           <div class="share-footer">
+            <form method="post" action="/admin/shares/{{ share.id }}/file" enctype="multipart/form-data" class="password-update-form replace-file-form">
+              <div class="row">
+                <div class="field" style="margin-bottom: 0;">
+                  <label for="replace-file-{{ share.id }}">替换 HTML 页面（保留原链接与提取码）</label>
+                  <input id="replace-file-{{ share.id }}" class="file-input" name="file" type="file" accept=".html,text/html" required>
+                </div>
+                <button type="submit" class="secondary">替换页面</button>
+              </div>
+            </form>
             <form method="post" action="/admin/shares/{{ share.id }}/description" class="password-update-form">
               <div class="row">
                 <div class="field" style="margin-bottom: 0;">

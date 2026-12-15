@@ -470,6 +470,7 @@ def test_llms_txt_and_guide_page(tmp_path, monkeypatch):
     assert llms.headers["content-type"].startswith("text/markdown")
     assert llms.headers.get("x-robots-tag") == "noindex"
     assert "https://share.example.com/api/shares" in llms.text
+    assert "/api/shares/{id}/file" in llms.text
     assert "/api/shares/{id}/description" in llms.text
     assert "super-secret-do-not-leak" not in llms.text
 
@@ -480,3 +481,124 @@ def test_llms_txt_and_guide_page(tmp_path, monkeypatch):
     assert "http://testserver/llms.txt" in guide.text
     assert "复制 AI 接入指令" in guide.text
     assert "super-secret-do-not-leak" not in guide.text
+
+
+def test_replace_share_file_web_and_api(tmp_path, monkeypatch):
+    monkeypatch.setenv("HTML_SHARE_MAX_UPLOAD_MB", "1")
+    client = make_client(tmp_path, monkeypatch, api_token="replace-token")
+    headers = {"Authorization": "Bearer replace-token"}
+    login(client)
+
+    # Create initial share via web
+    client.post(
+        "/admin/shares",
+        files={"file": ("v1.html", b"<h1>Version 1</h1>", "text/html")},
+        data={"password": "keepme", "description": "初版说明"},
+    )
+    share = get_only_share(tmp_path)
+    slug = share["slug"]
+    share_id = share["id"]
+
+    # Web replace rejects non-html, empty, oversized without corrupting original file
+    bad_ext = client.post(
+        f"/admin/shares/{share_id}/file",
+        files={"file": ("bad.txt", b"text", "text/plain")},
+    )
+    assert bad_ext.status_code == 400
+    assert "仅支持上传 .html 文件" in bad_ext.text
+
+    empty = client.post(
+        f"/admin/shares/{share_id}/file",
+        files={"file": ("empty.html", b"", "text/html")},
+    )
+    assert empty.status_code == 400
+    assert "不能为空" in empty.text
+
+    oversized = client.post(
+        f"/admin/shares/{share_id}/file",
+        files={"file": ("huge.html", b"x" * (1024 * 1024 + 10), "text/html")},
+    )
+    assert oversized.status_code == 413
+    assert "超过上限" in oversized.text
+
+    # Original HTML is intact and no leftover .tmp files exist
+    assert client.get(f"/s/{slug}?pwd=keepme").text == "<h1>Version 1</h1>"
+    assert [p.name for p in (tmp_path / "uploads").iterdir()] == [f"{slug}.html"]
+
+    # Web replace 404 for unknown share
+    assert (
+        client.post(
+            "/admin/shares/99999/file",
+            files={"file": ("v2.html", b"<h1>V2</h1>", "text/html")},
+        ).status_code
+        == 404
+    )
+
+    # Web replace succeeds and preserves slug, password, description
+    replaced_web = client.post(
+        f"/admin/shares/{share_id}/file",
+        files={"file": ("v2.html", b"<h1>Version 2</h1>", "text/html")},
+        follow_redirects=False,
+    )
+    assert replaced_web.status_code == 303
+    assert client.get(f"/s/{slug}?pwd=keepme").text == "<h1>Version 2</h1>"
+    after_web = get_only_share(tmp_path)
+    assert after_web["slug"] == slug
+    assert after_web["original_filename"] == "v2.html"
+    assert after_web["pickcode"] == "keepme"
+    assert after_web["description"] == "初版说明"
+
+    # API replace requires auth
+    unauth_client = make_client(tmp_path, monkeypatch, api_token="replace-token")
+    assert (
+        unauth_client.put(
+            f"/api/shares/{share_id}/file",
+            files={"file": ("v3.html", b"<h1>Version 3</h1>", "text/html")},
+        ).status_code
+        == 401
+    )
+
+    # API replace validation & 404
+    assert (
+        unauth_client.put(
+            f"/api/shares/{share_id}/file",
+            headers=headers,
+            files={"file": ("bad.md", b"# md", "text/markdown")},
+        ).status_code
+        == 400
+    )
+    assert (
+        unauth_client.put(
+            f"/api/shares/{share_id}/file",
+            headers=headers,
+            files={"file": ("huge.html", b"y" * (1024 * 1024 + 10), "text/html")},
+        ).status_code
+        == 413
+    )
+    assert (
+        unauth_client.put(
+            "/api/shares/99999/file",
+            headers=headers,
+            files={"file": ("v3.html", b"<h1>V3</h1>", "text/html")},
+        ).status_code
+        == 404
+    )
+    assert unauth_client.get(f"/s/{slug}?pwd=keepme").text == "<h1>Version 2</h1>"
+
+    # API replace succeeds
+    v3_bytes = b"<h1>Version 3 from API</h1>"
+    replaced_api = unauth_client.put(
+        f"/api/shares/{share_id}/file",
+        headers=headers,
+        files={"file": ("v3.html", v3_bytes, "text/html")},
+    )
+    assert replaced_api.status_code == 200
+    body = replaced_api.json()
+    assert body["id"] == share_id
+    assert body["slug"] == slug
+    assert body["original_filename"] == "v3.html"
+    assert body["file_size_bytes"] == len(v3_bytes)
+    assert body["pickcode"] == "keepme"
+    assert body["description"] == "初版说明"
+    assert unauth_client.get(f"/s/{slug}?pwd=keepme").text == "<h1>Version 3 from API</h1>"
+    assert [p.name for p in (tmp_path / "uploads").iterdir()] == [f"{slug}.html"]

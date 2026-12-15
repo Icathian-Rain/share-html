@@ -120,6 +120,7 @@ All `/api/shares` endpoints require Bearer token authentication:
 | POST | `/api/shares` | Upload a `.html` file (`multipart/form-data`) |
 | GET | `/api/shares` | List all uploaded shares (newest first) |
 | GET | `/api/shares/{{id}}` | Get details for a single share |
+| PUT | `/api/shares/{{id}}/file` | Replace the `.html` file while keeping link & password |
 | PATCH | `/api/shares/{{id}}/description` | Update or clear one-line description |
 | PATCH | `/api/shares/{{id}}/password` | Update visitor password / pickcode |
 | DELETE | `/api/shares/{{id}}` | Delete share metadata and HTML file |
@@ -172,7 +173,23 @@ curl -s "{base_url}/api/shares" \\
 
 Response (`200 OK`): `{{"items": [ ... ], "total": N}}`
 
-## 3. Update Description (`PATCH /api/shares/{{id}}/description`)
+## 3. Replace HTML File (`PUT /api/shares/{{id}}/file`)
+
+Replaces the `.html` page content in place while preserving the existing share URL (`slug`), visitor password, and description.
+
+- Content-Type: `multipart/form-data`
+- Fields:
+  - `file` (required): `.html` file, non-empty, max {max_upload_mb} MB
+
+```bash
+curl -X PUT "{base_url}/api/shares/1/file" \\
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \\
+  -F "file=@report_v2.html"
+```
+
+Response (`200 OK`): Updated share JSON object.
+
+## 4. Update Description (`PATCH /api/shares/{{id}}/description`)
 
 ```bash
 curl -X PATCH "{base_url}/api/shares/1/description" \\
@@ -181,7 +198,7 @@ curl -X PATCH "{base_url}/api/shares/1/description" \\
   -d '{{"description": "Updated one-line summary"}}'
 ```
 
-## 4. Update Password (`PATCH /api/shares/{{id}}/password`)
+## 5. Update Password (`PATCH /api/shares/{{id}}/password`)
 
 ```bash
 curl -X PATCH "{base_url}/api/shares/1/password" \\
@@ -190,7 +207,7 @@ curl -X PATCH "{base_url}/api/shares/1/password" \\
   -d '{{"password": "newcode"}}'
 ```
 
-## 5. Delete Share (`DELETE /api/shares/{{id}}`)
+## 6. Delete Share (`DELETE /api/shares/{{id}}`)
 
 ```bash
 curl -X DELETE "{base_url}/api/shares/1" \\
@@ -276,6 +293,46 @@ def create_app() -> FastAPI:
     def build_share_view_models(request: Request) -> list[dict[str, Any]]:
         return [serialize_share(request, row) for row in db.list_shares(settings.db_path)]
 
+    def write_uploaded_html_file(
+        file: UploadFile,
+        destination: Path,
+    ) -> tuple[str | None, tuple[int, str] | None]:
+        original_filename = Path(file.filename or "").name
+        if not original_filename.lower().endswith(".html"):
+            file.file.close()
+            return None, (status.HTTP_400_BAD_REQUEST, "仅支持上传 .html 文件。")
+
+        temp_path = destination.parent / f".{destination.name}.{uuid4().hex}.tmp"
+        total_bytes = 0
+        try:
+            with temp_path.open("wb") as output:
+                while True:
+                    chunk = file.file.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > settings.max_upload_bytes:
+                        output.close()
+                        temp_path.unlink(missing_ok=True)
+                        max_mb = settings.max_upload_bytes // (1024 * 1024)
+                        return None, (
+                            status.HTTP_413_CONTENT_TOO_LARGE,
+                            f"文件大小超过上限（最大 {max_mb} MB）。",
+                        )
+                    output.write(chunk)
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
+        finally:
+            file.file.close()
+
+        if total_bytes == 0:
+            temp_path.unlink(missing_ok=True)
+            return None, (status.HTTP_400_BAD_REQUEST, "上传的 HTML 文件不能为空。")
+
+        os.replace(temp_path, destination)
+        return original_filename, None
+
     def save_uploaded_share(
         file: UploadFile,
         password: str | None,
@@ -283,11 +340,6 @@ def create_app() -> FastAPI:
         *,
         allow_auto_password: bool = False,
     ) -> tuple[Any | None, tuple[int, str] | None]:
-        original_filename = Path(file.filename or "").name
-        if not original_filename.lower().endswith(".html"):
-            file.file.close()
-            return None, (status.HTTP_400_BAD_REQUEST, "仅支持上传 .html 文件。")
-
         if password is None and allow_auto_password:
             cleaned_password = generate_pickcode()
         else:
@@ -301,29 +353,9 @@ def create_app() -> FastAPI:
         slug = unique_slug(settings.db_path)
         stored_filename = f"{slug}.html"
         destination = settings.upload_dir / stored_filename
-        total_bytes = 0
-        try:
-            with destination.open("wb") as output:
-                while True:
-                    chunk = file.file.read(CHUNK_SIZE)
-                    if not chunk:
-                        break
-                    total_bytes += len(chunk)
-                    if total_bytes > settings.max_upload_bytes:
-                        output.close()
-                        destination.unlink(missing_ok=True)
-                        max_mb = settings.max_upload_bytes // (1024 * 1024)
-                        return None, (
-                            status.HTTP_413_CONTENT_TOO_LARGE,
-                            f"文件大小超过上限（最大 {max_mb} MB）。",
-                        )
-                    output.write(chunk)
-        finally:
-            file.file.close()
-
-        if total_bytes == 0:
-            destination.unlink(missing_ok=True)
-            return None, (status.HTTP_400_BAD_REQUEST, "上传的 HTML 文件不能为空。")
+        original_filename, err = write_uploaded_html_file(file, destination)
+        if err is not None or original_filename is None:
+            return None, err
 
         share_id = db.create_share(
             settings.db_path,
@@ -334,6 +366,23 @@ def create_app() -> FastAPI:
             pickcode=cleaned_password,
             description=cleaned_description,
         )
+        return db.get_share_by_id(settings.db_path, share_id), None
+
+    def replace_uploaded_share_file(
+        share_id: int,
+        file: UploadFile,
+    ) -> tuple[Any | None, tuple[int, str] | None]:
+        share = db.get_share_by_id(settings.db_path, share_id)
+        if share is None:
+            file.file.close()
+            return None, (status.HTTP_404_NOT_FOUND, "Share not found.")
+
+        destination = settings.upload_dir / Path(share["filename"]).name
+        original_filename, err = write_uploaded_html_file(file, destination)
+        if err is not None or original_filename is None:
+            return None, err
+
+        db.update_share_file(settings.db_path, share_id, original_filename)
         return db.get_share_by_id(settings.db_path, share_id), None
 
     @app.get("/", response_class=HTMLResponse)
@@ -456,6 +505,24 @@ def create_app() -> FastAPI:
             status_code=status.HTTP_303_SEE_OTHER,
         )
 
+    @app.post("/admin/shares/{share_id}/file")
+    def replace_share_file(
+        request: Request,
+        share_id: int,
+        file: UploadFile = File(...),
+        _: None = Depends(require_admin),
+    ) -> Response:
+        _, err = replace_uploaded_share_file(share_id, file)
+        if err is not None:
+            status_code, message = err
+            if status_code == status.HTTP_404_NOT_FOUND:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND)
+            return admin_error(request, message, status_code=status_code)
+        return RedirectResponse(
+            f"/admin?{urlencode({'message': 'HTML 页面已替换'})}",
+            status_code=status.HTTP_303_SEE_OTHER,
+        )
+
     @app.post("/admin/shares/{share_id}/description")
     def update_description(
         share_id: int,
@@ -540,6 +607,22 @@ def create_app() -> FastAPI:
         return JSONResponse(
             serialize_share(request, share),
             status_code=status.HTTP_201_CREATED,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.put("/api/shares/{share_id}/file")
+    def api_replace_share_file(
+        request: Request,
+        share_id: int,
+        file: UploadFile = File(...),
+        _: None = Depends(require_api_auth),
+    ) -> JSONResponse:
+        share, err = replace_uploaded_share_file(share_id, file)
+        if err is not None:
+            status_code, message = err
+            raise HTTPException(status_code=status_code, detail=message)
+        return JSONResponse(
+            serialize_share(request, share),
             headers={"Cache-Control": "no-store"},
         )
 

@@ -112,6 +112,18 @@ def update_share_description(db_path: Path, share_id: int, description: str) -> 
         )
 
 
+def update_share_file(db_path: Path, share_id: int, original_filename: str) -> None:
+    with connect(db_path) as db:
+        db.execute(
+            """
+            UPDATE shares
+            SET original_filename = ?, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ?
+            """,
+            (original_filename, share_id),
+        )
+
+
 def delete_share(db_path: Path, share_id: int) -> sqlite3.Row | None:
     share = get_share_by_id(db_path, share_id)
     if share is None:

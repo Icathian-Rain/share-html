@@ -221,9 +221,45 @@ curl -s "http://127.0.0.1:8000/api/shares/1" \
 
 ---
 
-## 4. 修改描述、提取码与删除分享
+## 4. 替换页面、修改描述、修改提取码与删除分享
 
-### 4.1 修改一句话描述
+### 4.1 替换 HTML 页面（保留原链接与提取码）
+
+- **接口**：`PUT /api/shares/{share_id}/file`
+- **请求格式**：`multipart/form-data`
+- **表单字段**：
+  - `file`（必填）：新的 `.html` 文件，不能为空，默认最大 20 MB。
+- **行为说明**：原位原子替换 HTML 文件内容，保留原有的 `slug`（分享链接）、访客提取码和描述；仅同步更新 `original_filename`、`file_size` 和 `updated_at`。校验失败或超限时不会破坏原有页面。
+
+`curl` 示例：
+
+```bash
+curl -X PUT "http://127.0.0.1:8000/api/shares/1/file" \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \
+  -F "file=@report_v2.html"
+```
+
+Python 示例（`httpx`）：
+
+```python
+import httpx
+
+with open("report_v2.html", "rb") as f:
+    resp = httpx.put(
+        "http://127.0.0.1:8000/api/shares/1/file",
+        headers={"Authorization": "Bearer demo-api-token"},
+        files={"file": ("report_v2.html", f, "text/html")},
+        timeout=30.0,
+    )
+
+resp.raise_for_status()
+share = resp.json()
+print("已替换:", share["original_filename"], "链接不变:", share["share_url"])
+```
+
+成功后返回 `200 OK` 以及更新后的完整分享对象。
+
+### 4.2 修改一句话描述
 
 - **接口**：`PATCH /api/shares/{share_id}/description`
 - **请求体**：JSON `{"description": "新的描述"}`（传空字符串 `""` 可清空描述）
@@ -235,7 +271,7 @@ curl -X PATCH "http://127.0.0.1:8000/api/shares/1/description" \
   -d '{"description": "更新后的周报说明"}'
 ```
 
-### 4.2 修改访客提取码
+### 4.3 修改访客提取码
 
 - **接口**：`PATCH /api/shares/{share_id}/password`
 - **请求体**：JSON `{"password": "newcode"}`
@@ -249,7 +285,7 @@ curl -X PATCH "http://127.0.0.1:8000/api/shares/1/password" \
 
 成功后返回 `200 OK` 以及更新后的分享对象（其中的 `pickcode`、`password_url`、`share_text` 会同步更新，旧密码立即失效）。
 
-### 4.2 删除分享
+### 4.4 删除分享
 
 - **接口**：`DELETE /api/shares/{share_id}`
 
@@ -281,4 +317,4 @@ curl -X DELETE "http://127.0.0.1:8000/api/shares/1" \
 
 - 拖拽或点击上传 `.html` 文件，支持一键「随机生成」6 位提取码；
 - 一键「复制分享文案」或「复制带密码链接」；
-- 直接在线修改访客提取码或删除已有分享。
+- 直接在线替换 HTML 页面（保留原链接和提取码）、修改描述/访客提取码或删除已有分享。

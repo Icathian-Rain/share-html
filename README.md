@@ -8,7 +8,7 @@ Self-hosted FastAPI app for uploading password-gated HTML pages.
 - Upload `.html` files only.
 - Store uploaded HTML on disk and share metadata in SQLite.
 - Hash visitor passwords with PBKDF2 before storing them.
-- List, open, update passwords for, and delete shares.
+- List, open, replace HTML files in place, update descriptions/passwords for, and delete shares.
 - Admin share list includes Baidu-netdisk-style copy text plus a `?pwd=` embedded-password link.
 - Public `/s/{slug}` password gate before rendering the uploaded HTML, with optional `/s/{slug}?pwd=<code>` access.
 
@@ -121,11 +121,15 @@ curl https://share.example.com/api/shares \
   -H "Authorization: Bearer $HTML_SHARE_API_TOKEN"
 ```
 
-Get a single share, update password, or delete:
+Get a single share, replace its HTML file, update password, or delete:
 
 ```bash
 curl https://share.example.com/api/shares/1 \
   -H "Authorization: Bearer $HTML_SHARE_API_TOKEN"
+
+curl -X PUT https://share.example.com/api/shares/1/file \
+  -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \
+  -F "file=@report_v2.html"
 
 curl -X PATCH https://share.example.com/api/shares/1/password \
   -H "Authorization: Bearer $HTML_SHARE_API_TOKEN" \
